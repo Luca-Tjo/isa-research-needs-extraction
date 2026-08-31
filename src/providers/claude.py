@@ -1,0 +1,88 @@
+"""
+Claude, via the Anthropic API.
+
+Best suited to the boundary cases — P1/P4, P4/P8 — where a fuller model
+tends to reason more carefully about which side of the line a passage falls
+on. Structured output (`output_config.format`) guarantees the reply is valid
+JSON matching the schema, so unlike Ollama there is no fenced-markdown or
+reasoning-preamble problem to work around here.
+
+The framework and boundary rules are the same on every call within a run, so
+the system prompt carries an ephemeral cache breakpoint — the first chunk of
+a document pays full price for those ~2,200 tokens, and every chunk after it
+reads them at a fraction of the cost.
+"""
+
+import os
+
+import anthropic
+
+from src.providers.base import (
+    AuthError,
+    CompletionResult,
+    Provider,
+    ProviderError,
+    RateLimited,
+)
+
+
+class ClaudeProvider(Provider):
+    name = "claude"
+
+    def __init__(self, model_id: str):
+        super().__init__("claude", model_id)
+        api_key = os.getenv("ANTHROPIC_API_KEY", "").strip()
+        if not api_key:
+            raise AuthError("API key not found. Add your Claude key to the .env file.")
+        self._client = anthropic.Anthropic(api_key=api_key)
+
+    def _request(self, system: str, user: str, schema: dict, max_tokens: int) -> CompletionResult:
+        try:
+            response = self._client.messages.create(
+                model=self.model_id,
+                max_tokens=max_tokens,
+                system=[
+                    {
+                        "type": "text",
+                        "text": system,
+                        "cache_control": {"type": "ephemeral"},
+                    }
+                ],
+                messages=[{"role": "user", "content": user}],
+                output_config={
+                    "format": {"type": "json_schema", "schema": schema},
+                },
+            )
+        except anthropic.RateLimitError as exc:
+            retry_after = None
+            header = getattr(exc, "response", None)
+            if header is not None:
+                try:
+                    retry_after = float(header.headers.get("retry-after", ""))
+                except (TypeError, ValueError):
+                    retry_after = None
+            raise RateLimited("Claude rate limit reached", retry_after=retry_after) from exc
+        except anthropic.AuthenticationError as exc:
+            raise AuthError("Claude rejected the API key. Check the value in .env.") from exc
+        except anthropic.PermissionDeniedError as exc:
+            raise AuthError("This Claude API key does not have permission for this model.") from exc
+        except anthropic.APIStatusError as exc:
+            # Log the body, not just the bare status code — a 400 with an
+            # empty-looking message has hidden real problems before now.
+            raise ProviderError(f"Claude returned {exc.status_code}: {exc.message}") from exc
+        except anthropic.APIConnectionError as exc:
+            raise ProviderError(f"Could not reach Claude: {exc}") from exc
+
+        text = next((b.text for b in response.content if b.type == "text"), "")
+        parsed = self.parse_reply(text)
+
+        usage = response.usage
+        return CompletionResult(
+            parsed=parsed,
+            raw_text=text,
+            input_tokens=usage.input_tokens,
+            output_tokens=usage.output_tokens,
+            cached_tokens=getattr(usage, "cache_read_input_tokens", 0) or 0,
+            provider=self.name,
+            model=self.model_id,
+        )
