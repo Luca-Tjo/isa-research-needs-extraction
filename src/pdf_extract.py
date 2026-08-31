@@ -96,6 +96,121 @@ def ocr_page(pdf_path: Path, page_number: int, dpi: int = 300) -> Optional[str]:
         return None
 
 
+def _cluster_rows(words: list[dict], tolerance: float = 3.0) -> list[list[dict]]:
+    """
+    Group words into visual rows by how close their vertical position is.
+
+    Two-column detection needs to know which words sit "on the same line" on
+    the page, which is not the same question as which words extract_text()
+    would put in the same output line.
+    """
+    rows: list[list[dict]] = []
+    for word in sorted(words, key=lambda w: w["top"]):
+        if rows and abs(word["top"] - rows[-1][0]["top"]) <= tolerance:
+            rows[-1].append(word)
+        else:
+            rows.append([word])
+    return rows
+
+
+def _find_column_gap(words: list[dict], page_width: float) -> float | None:
+    """
+    Look for a real column gutter, and return its centre x-coordinate, or
+    None if the page looks like ordinary single-column text.
+
+    The signal is where lines START, not where words END. A word's right
+    edge (x1) varies constantly with ordinary line length and justification
+    — a long word can end well past a genuine column boundary even on a
+    single-column page, which was the first version of this function's bug:
+    looking for empty space between word SPANS found the gutter blocked by
+    whatever word happened to run closest to it. Where a paragraph's lines
+    actually begin (x0) is far steadier, because a column's left margin does
+    not move. Two columns of body text produce two tight clusters of line
+    starts with real empty space between them; one column produces one.
+    """
+    if len(words) < 20:
+        return None
+
+    lo, hi = page_width * 0.25, page_width * 0.75
+    starts = sorted(w["x0"] for w in words if lo <= w["x0"] <= hi)
+    if len(starts) < 2:
+        return None
+
+    best_gap, best_center = 0.0, None
+    for a, b in zip(starts, starts[1:]):
+        gap = b - a
+        if gap > best_gap:
+            best_gap, best_center = gap, (a + b) / 2
+
+    if best_gap < page_width * 0.03 or best_center is None:
+        return None  # no gap wide enough to plausibly be a gutter
+
+    # A wide gap alone is not enough. A single wide or centred line — a
+    # title, a heading — naturally has some words before the midpoint and
+    # some after, which looks like column content unless it is checked
+    # further.
+    #
+    # The check that matters is not whether any one row straddles the gap —
+    # on a real two-column page most rows do NOT: a left-column line and a
+    # right-column line only coincidentally share a row's vertical position.
+    # The true signature is that MANY rows sit entirely on one side, and
+    # MANY OTHER rows sit entirely on the other — two parallel, independent
+    # blocks of text. A title page never produces this: its lines are
+    # single, page-wide rows, so classifying each row as purely-left,
+    # purely-right or straddling leaves almost nothing in the "purely one
+    # side" buckets.
+    rows = _cluster_rows(words)
+    pure_left = sum(1 for row in rows if all(w["x1"] <= best_center for w in row))
+    pure_right = sum(1 for row in rows if all(w["x0"] >= best_center for w in row))
+
+    if pure_left >= 5 and pure_right >= 5 and (pure_left + pure_right) >= len(rows) * 0.4:
+        return best_center
+    return None
+
+
+def _words_to_text(words: list[dict]) -> str:
+    """
+    Reconstruct ordinary reading-order text from a list of words.
+
+    Groups words into visual rows by vertical position, then joins each row
+    left to right and the rows top to bottom. Used on one column's worth of
+    words at a time, so each column reads as plain single-column text.
+    """
+    if not words:
+        return ""
+    lines = []
+    for row in _cluster_rows(words):
+        lines.append(" ".join(w["text"] for w in sorted(row, key=lambda w: w["x0"])))
+    return "\n".join(lines)
+
+
+def extract_page_text(page) -> str:
+    """
+    Extract one page's text, splitting genuine two-column layouts first.
+
+    pdfplumber's own extract_text() reads roughly left-to-right across the
+    full page width, which is correct for ordinary text but corrupts a real
+    two-column layout: it interleaves whichever words from each column
+    happen to share a vertical position, word by word, producing two
+    unrelated sentences merged into gibberish.
+
+    Each word is assigned whole to one column or the other by its centre
+    x-position, then each column's words are reassembled into text
+    separately. Geometric cropping was tried first and rejected: clipping
+    the page at an exact x-coordinate can slice straight through a
+    character whose glyph straddles the cut line, leaving a stray letter
+    stranded at the start of the other column's text.
+    """
+    words = page.extract_words()
+    gap_center = _find_column_gap(words, page.width)
+    if gap_center is None:
+        return page.extract_text() or ""
+
+    left_words = [w for w in words if (w["x0"] + w["x1"]) / 2 < gap_center]
+    right_words = [w for w in words if (w["x0"] + w["x1"]) / 2 >= gap_center]
+    return f"{_words_to_text(left_words)}\n{_words_to_text(right_words)}"
+
+
 def extract_pages(pdf_path: Path, use_ocr: bool = True) -> list[Page]:
     """
     Read every page of a PDF and return its text with page numbers attached.
@@ -110,7 +225,7 @@ def extract_pages(pdf_path: Path, use_ocr: bool = True) -> list[Page]:
 
     try:
         with pdfplumber.open(str(pdf_path)) as pdf:
-            raw = [(i + 1, page.extract_text() or "") for i, page in enumerate(pdf.pages)]
+            raw = [(i + 1, extract_page_text(page)) for i, page in enumerate(pdf.pages)]
     except Exception as exc:
         # A clear message rather than a stack trace — this surfaces in the
         # status bar, where a traceback would be no help at all.
