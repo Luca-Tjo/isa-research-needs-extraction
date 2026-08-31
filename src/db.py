@@ -1,0 +1,461 @@
+"""
+The local database. One SQLite file, holding everything the tool has extracted.
+
+Five tables:
+
+  documents   the document log imported from the Excel workbook, so typing a
+              document ID fills in the title, type, date and so on
+  runs        one row per processing job, with its progress
+  passages    stage 2 output — the passages found, before any coding
+  research_needs / addressing_research_needs / other_info
+              stage 3 output — the coded rows shown in the three tabs
+
+Keeping passages separate from coded rows is what lets the framework change
+without re-reading a single PDF: stage 3 can be re-run over passages that are
+already stored.
+
+WAL mode is on, because a local Ollama job and a cloud job can be writing at the
+same time. Without it the second writer gets "database is locked".
+"""
+
+import json
+import sqlite3
+import threading
+from contextlib import contextmanager
+from datetime import datetime, timezone
+from typing import Any, Iterator, Optional
+
+import config
+from src.framework import TABLE_ADDRESSING, TABLE_OTHER_INFO, TABLE_RESEARCH_NEEDS
+
+# Serialises writes from the two lanes within this process. WAL handles the
+# database side; this keeps our own transactions short and tidy.
+_write_lock = threading.Lock()
+
+CODED_TABLES = (TABLE_RESEARCH_NEEDS, TABLE_ADDRESSING)
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS documents (
+    doc_id            TEXT PRIMARY KEY,   -- four digits, e.g. "0007"
+    name              TEXT,               -- filename on SharePoint
+    full_title        TEXT,
+    isa_code          TEXT,
+    date_published    TEXT,               -- ISO date
+    doc_type          TEXT,
+    internal_external TEXT,
+    geographic_area   TEXT,
+    notes             TEXT,
+    confidential      INTEGER DEFAULT 0   -- 1 when the filename carries _Conf
+);
+
+CREATE TABLE IF NOT EXISTS runs (
+    run_id        TEXT PRIMARY KEY,
+    doc_id        TEXT,
+    pdf_name      TEXT,
+    provider      TEXT,
+    model         TEXT,
+    lane          TEXT,        -- "cloud" or "local"
+    status        TEXT,        -- queued, reading, extracting, classifying, done, failed, cancelled
+    stage         TEXT,
+    pages         INTEGER DEFAULT 0,
+    chunks_total  INTEGER DEFAULT 0,
+    chunks_done   INTEGER DEFAULT 0,
+    passages_found INTEGER DEFAULT 0,
+    rows_written  INTEGER DEFAULT 0,
+    user_context  TEXT,
+    message       TEXT,
+    error         TEXT,
+    started_at    TEXT,
+    finished_at   TEXT
+);
+
+CREATE TABLE IF NOT EXISTS passages (
+    passage_id        INTEGER PRIMARY KEY AUTOINCREMENT,
+    run_id            TEXT,
+    doc_id            TEXT,
+    table_target      TEXT,    -- research_needs | addressing_research_needs | other_info
+    verbatim          TEXT,
+    page              INTEGER,
+    chunk_index       INTEGER,
+    gap_type          TEXT,    -- Explicit | Implicit
+    need_statement    TEXT,    -- one plain line on what the need actually is
+    key_heading       TEXT,    -- section heading where the document calls these key
+    scope_flag        TEXT,    -- set when the passage may have no bearing on the Area
+    flags             TEXT,    -- JSON list of machine flags
+    verbatim_verified INTEGER DEFAULT 0,
+    classified        INTEGER DEFAULT 0,
+    created_at        TEXT
+);
+
+CREATE INDEX IF NOT EXISTS idx_passages_run ON passages(run_id);
+CREATE INDEX IF NOT EXISTS idx_passages_doc ON passages(doc_id);
+CREATE INDEX IF NOT EXISTS idx_passages_todo ON passages(classified, table_target);
+"""
+
+# The two coded tabs share a schema exactly, so the definition is written once
+# and created under both names.
+CODED_TABLE_SQL = """
+CREATE TABLE IF NOT EXISTS {name} (
+    row_id            INTEGER PRIMARY KEY AUTOINCREMENT,
+    passage_id        INTEGER,
+    run_id            TEXT,
+    gap_id            TEXT,     -- A: four digits, sequential within the document
+    doc_id            TEXT,     -- B: the only key you actually type into Excel
+    full_title        TEXT,     -- C: XLOOKUP in the workbook
+    source_type       TEXT,     -- D: XLOOKUP in the workbook
+    priority          INTEGER,  -- E: 1-8, or NULL where it could not be coded
+    subcategory       TEXT,     -- F
+    specific_need     TEXT,     -- G: priority 1 only
+    verbatim          TEXT,     -- H
+    geographic_area   TEXT,     -- I
+    scale             TEXT,     -- J
+    mineral_type      TEXT,     -- K
+    gap_type          TEXT,     -- L
+    internal_external TEXT,     -- M: XLOOKUP in the workbook
+    date_of_source    TEXT,     -- N: XLOOKUP in the workbook
+    notes             TEXT,     -- O
+    page_start        INTEGER,  -- hidden: for tracing back to the PDF
+    page_end          INTEGER,  -- hidden
+    provider          TEXT,     -- hidden
+    model             TEXT,     -- hidden
+    verbatim_verified INTEGER DEFAULT 0,
+    created_at        TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_{name}_doc ON {name}(doc_id);
+"""
+
+# Other Info is deliberately narrower — the tab has only two columns. Page and
+# reason are shown on screen but never copied to Excel.
+OTHER_INFO_SQL = """
+CREATE TABLE IF NOT EXISTS other_info (
+    row_id      INTEGER PRIMARY KEY AUTOINCREMENT,
+    passage_id  INTEGER,
+    run_id      TEXT,
+    passage     TEXT,      -- A: "Important passages to keep note of"
+    doc_id      TEXT,      -- B: "DOC ID"
+    page        INTEGER,   -- screen only
+    reason      TEXT,      -- screen only: one line on why it was kept
+    provider    TEXT,
+    model       TEXT,
+    verbatim_verified INTEGER DEFAULT 0,
+    created_at  TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_other_info_doc ON other_info(doc_id);
+"""
+
+
+def _now() -> str:
+    """Current time as an ISO string, so ordering is plain text sorting."""
+    return datetime.now(timezone.utc).isoformat(timespec="seconds")
+
+
+@contextmanager
+def connect() -> Iterator[sqlite3.Connection]:
+    """
+    Open the database with the settings the two-lane design needs.
+
+    WAL lets a reader carry on while a writer works, and the busy timeout means
+    a brief collision waits rather than failing outright.
+    """
+    conn = sqlite3.connect(config.DB_PATH, timeout=30.0)
+    conn.row_factory = sqlite3.Row
+    conn.execute("PRAGMA journal_mode=WAL")
+    conn.execute("PRAGMA synchronous=NORMAL")
+    conn.execute("PRAGMA foreign_keys=ON")
+    try:
+        yield conn
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        conn.close()
+
+
+def init() -> None:
+    """Create the tables. Safe to call on every start."""
+    with connect() as conn:
+        conn.executescript(SCHEMA)
+        for name in CODED_TABLES:
+            conn.executescript(CODED_TABLE_SQL.format(name=name))
+        conn.executescript(OTHER_INFO_SQL)
+
+
+# --------------------------------------------------------------------------
+# Documents
+# --------------------------------------------------------------------------
+
+
+def normalise_doc_id(raw: str) -> str:
+    """
+    Turn whatever was typed into the four-digit form.
+
+    "8", "08" and "0008" all mean document 0008. Anything that is not a plain
+    number is left alone, so an interview ID or similar still works.
+    """
+    text = str(raw).strip()
+    if text.isdigit():
+        return text.zfill(4)
+    return text
+
+
+def upsert_document(record: dict) -> None:
+    """Add or replace one row of the document log."""
+    with _write_lock, connect() as conn:
+        conn.execute(
+            """
+            INSERT INTO documents
+                (doc_id, name, full_title, isa_code, date_published,
+                 doc_type, internal_external, geographic_area, notes, confidential)
+            VALUES (:doc_id, :name, :full_title, :isa_code, :date_published,
+                    :doc_type, :internal_external, :geographic_area, :notes, :confidential)
+            ON CONFLICT(doc_id) DO UPDATE SET
+                name=excluded.name,
+                full_title=excluded.full_title,
+                isa_code=excluded.isa_code,
+                date_published=excluded.date_published,
+                doc_type=excluded.doc_type,
+                internal_external=excluded.internal_external,
+                geographic_area=excluded.geographic_area,
+                notes=excluded.notes,
+                confidential=excluded.confidential
+            """,
+            record,
+        )
+
+
+def get_document(doc_id: str) -> Optional[dict]:
+    """Look up one document by ID, for filling in the upload form."""
+    with connect() as conn:
+        row = conn.execute(
+            "SELECT * FROM documents WHERE doc_id = ?", (normalise_doc_id(doc_id),)
+        ).fetchone()
+    return dict(row) if row else None
+
+
+def list_documents() -> list[dict]:
+    """Every document in the log, for the picker."""
+    with connect() as conn:
+        rows = conn.execute("SELECT * FROM documents ORDER BY doc_id").fetchall()
+    return [dict(r) for r in rows]
+
+
+# --------------------------------------------------------------------------
+# Runs
+# --------------------------------------------------------------------------
+
+
+def create_run(record: dict) -> None:
+    """Record a new processing job as queued."""
+    record.setdefault("started_at", _now())
+    record.setdefault("status", "queued")
+    with _write_lock, connect() as conn:
+        columns = ", ".join(record)
+        placeholders = ", ".join(f":{k}" for k in record)
+        conn.execute(f"INSERT INTO runs ({columns}) VALUES ({placeholders})", record)
+
+
+def update_run(run_id: str, **fields: Any) -> None:
+    """Update a job's progress. Called often, so it stays a single short write."""
+    if not fields:
+        return
+    assignments = ", ".join(f"{k} = :{k}" for k in fields)
+    fields["run_id"] = run_id
+    with _write_lock, connect() as conn:
+        conn.execute(f"UPDATE runs SET {assignments} WHERE run_id = :run_id", fields)
+
+
+def get_run(run_id: str) -> Optional[dict]:
+    with connect() as conn:
+        row = conn.execute("SELECT * FROM runs WHERE run_id = ?", (run_id,)).fetchone()
+    return dict(row) if row else None
+
+
+def active_runs() -> list[dict]:
+    """
+    Jobs still in progress, newest first.
+
+    Drives the two-lane status bar, so a four-hour local job is never mistaken
+    for a stalled one.
+    """
+    with connect() as conn:
+        rows = conn.execute(
+            """
+            SELECT * FROM runs
+            WHERE status NOT IN ('done', 'failed', 'cancelled')
+            ORDER BY started_at DESC
+            """
+        ).fetchall()
+    return [dict(r) for r in rows]
+
+
+def recent_runs(limit: int = 20) -> list[dict]:
+    with connect() as conn:
+        rows = conn.execute(
+            "SELECT * FROM runs ORDER BY started_at DESC LIMIT ?", (limit,)
+        ).fetchall()
+    return [dict(r) for r in rows]
+
+
+# --------------------------------------------------------------------------
+# Passages (stage 2)
+# --------------------------------------------------------------------------
+
+
+def insert_passages(records: list[dict]) -> list[int]:
+    """
+    Store the passages found in a chunk, before any coding happens.
+
+    Written as soon as a chunk comes back, so that if classification fails
+    completely the reading work is not lost.
+    """
+    if not records:
+        return []
+
+    ids: list[int] = []
+    with _write_lock, connect() as conn:
+        for record in records:
+            record.setdefault("created_at", _now())
+            record["flags"] = json.dumps(record.get("flags") or [])
+            columns = ", ".join(record)
+            placeholders = ", ".join(f":{k}" for k in record)
+            cursor = conn.execute(
+                f"INSERT INTO passages ({columns}) VALUES ({placeholders})", record
+            )
+            ids.append(cursor.lastrowid)
+    return ids
+
+
+def passages_for_run(run_id: str, only_unclassified: bool = False) -> list[dict]:
+    query = "SELECT * FROM passages WHERE run_id = ?"
+    if only_unclassified:
+        query += " AND classified = 0"
+    query += " ORDER BY chunk_index, passage_id"
+    with connect() as conn:
+        rows = conn.execute(query, (run_id,)).fetchall()
+    return [_decode_passage(r) for r in rows]
+
+
+def passages_for_document(doc_id: str) -> list[dict]:
+    """Every passage stored for a document, across all runs of it."""
+    with connect() as conn:
+        rows = conn.execute(
+            "SELECT * FROM passages WHERE doc_id = ? ORDER BY page, passage_id",
+            (normalise_doc_id(doc_id),),
+        ).fetchall()
+    return [_decode_passage(r) for r in rows]
+
+
+def mark_classified(passage_ids: list[int]) -> None:
+    if not passage_ids:
+        return
+    with _write_lock, connect() as conn:
+        conn.executemany(
+            "UPDATE passages SET classified = 1 WHERE passage_id = ?",
+            [(pid,) for pid in passage_ids],
+        )
+
+
+def _decode_passage(row: sqlite3.Row) -> dict:
+    record = dict(row)
+    record["flags"] = json.loads(record.get("flags") or "[]")
+    return record
+
+
+# --------------------------------------------------------------------------
+# Coded rows (stage 3)
+# --------------------------------------------------------------------------
+
+
+def next_gap_id(table: str, doc_id: str) -> int:
+    """
+    The next sequential number for a document, in one table.
+
+    Numbering runs per document, so the first research need found in document
+    0007 is 0001. Column A of the workbook is already pre-numbered, so these are
+    for reference here rather than for pasting.
+    """
+    with connect() as conn:
+        row = conn.execute(
+            f"SELECT COUNT(*) AS n FROM {table} WHERE doc_id = ?",
+            (normalise_doc_id(doc_id),),
+        ).fetchone()
+    return int(row["n"]) + 1
+
+
+def insert_coded_rows(table: str, records: list[dict]) -> int:
+    """Write finished, validated rows into one of the two coded tabs."""
+    if table not in CODED_TABLES:
+        raise ValueError(f"Unknown table: {table}")
+    return _insert_rows(table, records)
+
+
+def insert_other_info(records: list[dict]) -> int:
+    """Write rows into the Other Info tab."""
+    return _insert_rows(TABLE_OTHER_INFO, records)
+
+
+def _insert_rows(table: str, records: list[dict]) -> int:
+    if not records:
+        return 0
+    with _write_lock, connect() as conn:
+        for record in records:
+            record.setdefault("created_at", _now())
+            columns = ", ".join(record)
+            placeholders = ", ".join(f":{k}" for k in record)
+            conn.execute(f"INSERT INTO {table} ({columns}) VALUES ({placeholders})", record)
+    return len(records)
+
+
+def fetch_rows(table: str, doc_id: Optional[str] = None) -> list[dict]:
+    """
+    Every row in a tab, newest first, for the grid.
+
+    Newest first because the rows just extracted are the ones being reviewed.
+    """
+    if table not in (*CODED_TABLES, TABLE_OTHER_INFO):
+        raise ValueError(f"Unknown table: {table}")
+
+    query = f"SELECT * FROM {table}"
+    params: tuple = ()
+    if doc_id:
+        query += " WHERE doc_id = ?"
+        params = (normalise_doc_id(doc_id),)
+    query += " ORDER BY row_id DESC"
+
+    with connect() as conn:
+        rows = conn.execute(query, params).fetchall()
+    return [dict(r) for r in rows]
+
+
+def count_rows(table: str, doc_id: Optional[str] = None) -> int:
+    query = f"SELECT COUNT(*) AS n FROM {table}"
+    params: tuple = ()
+    if doc_id:
+        query += " WHERE doc_id = ?"
+        params = (normalise_doc_id(doc_id),)
+    with connect() as conn:
+        return int(conn.execute(query, params).fetchone()["n"])
+
+
+def document_has_rows(doc_id: str) -> dict[str, int]:
+    """
+    How many rows a document already has in each tab.
+
+    Used to catch a re-upload, so the tool can ask whether to replace, add a
+    second pass, or only re-classify — rather than silently duplicating
+    everything.
+    """
+    doc_id = normalise_doc_id(doc_id)
+    return {
+        table: count_rows(table, doc_id)
+        for table in (*CODED_TABLES, TABLE_OTHER_INFO)
+    }
+
+
+def delete_document_rows(doc_id: str) -> None:
+    """Remove everything stored for a document, for a clean re-run."""
+    doc_id = normalise_doc_id(doc_id)
+    with _write_lock, connect() as conn:
+        for table in (*CODED_TABLES, TABLE_OTHER_INFO, "passages"):
+            conn.execute(f"DELETE FROM {table} WHERE doc_id = ?", (doc_id,))

@@ -1,0 +1,17 @@
+# ISA Research Needs Extraction Tool — Python dependencies.
+# Install with:  pip install -r requirements.txt
+#
+# Minimum versions rather than exact pins, so a fresh install picks up
+# current releases. pdfplumber 0.11 is a real floor, not a preference: it
+# renders pages through pypdfium2, which means the OCR fallback needs no
+# separate Ghostscript or ImageMagick install on Windows.
+
+flask>=3.0              # serves the local web app
+pdfplumber>=0.11.4      # reads text out of PDFs, page by page
+pytesseract>=0.3.13     # OCR fallback for scanned pages (needs the Tesseract program too)
+pillow>=10.0            # image handling for the OCR step
+python-dotenv>=1.0      # reads API keys out of the .env file
+requests>=2.31          # talks to Ollama on the local machine
+google-genai>=2.0       # Gemini
+anthropic>=1.0          # Claude
+openpyxl>=3.1           # reads your Excel workbook (document log and coded examples)

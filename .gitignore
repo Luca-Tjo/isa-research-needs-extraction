@@ -1,0 +1,38 @@
+# --- Secrets -------------------------------------------------------------
+.env
+*.key
+
+# --- Source material: never commit ISA documents -------------------------
+# 26 of the logged documents are marked _Conf. Keeping every PDF and the
+# workbook out of version control means a confidential document cannot be
+# pushed by accident, even to a private repository.
+*.pdf
+*.xlsx
+*.xlsm
+*.xls
+*.docx
+uploads/
+
+# --- Extracted data ------------------------------------------------------
+# The database lives outside this folder by default, but these patterns catch
+# it if ISA_DATA_DIR is ever pointed back in here.
+*.db
+*.db-wal
+*.db-shm
+extractions.db
+logs/
+
+# --- Python --------------------------------------------------------------
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+
+# --- Editors and OS ------------------------------------------------------
+.vscode/
+.idea/
+Thumbs.db
+desktop.ini
+*~
