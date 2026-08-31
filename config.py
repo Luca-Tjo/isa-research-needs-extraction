@@ -177,7 +177,17 @@ CLASSIFY_BATCH_SIZE = 10
 
 # Two passages counting as the same one. Compared after whitespace and case are
 # normalised, using difflib.SequenceMatcher.
-DEDUPE_THRESHOLD = 0.90
+#
+# Loosened from the brief's original 0.90 after testing showed that number was
+# stricter than it looks: on a typical passage, the second reading of a chunk
+# overlap only needs to catch 4 extra words of surrounding text before the
+# score drops below 0.90 and a genuine duplicate is missed. Checked 0.85
+# against real passages from the coded data before choosing it — even the two
+# most similarly-worded distinct passages in document 0007 (both following the
+# same "Taxon: based on X data, abundance/diversity vary..." template) only
+# reached 0.53, so there is a wide margin before this risks merging two
+# genuinely different passages.
+DEDUPE_THRESHOLD = 0.85
 
 # How close a quoted passage must be to the source text before it is accepted
 # as genuinely verbatim.
