@@ -1,0 +1,224 @@
+{
+  "generated_from": "C:\\Users\\ltjossem\\Desktop\\Deep-Sea_Research_Coding_Matrix for claude.xlsx",
+  "known_limitations": "Selected from 158 real Task 1 Coding Matrix rows and 5 real Addressing Research Needs rows. Priorities [3] have no Table 1 example, but do appear once in the Table 2 examples below. Geography in the real data is limited to CCZ and Global. Where an example and the framework disagree, the framework wins.",
+  "table1_research_needs": [
+    {
+      "verbatim": "We need a better understanding of temporal changes in benthic ecosystem functioning.",
+      "coding": {
+        "priority": 1,
+        "subcategory": "Biotic",
+        "specific_need": "Ecosystems functions",
+        "geographic_area": "CCZ",
+        "scale": "Regional",
+        "gap_type": "Explicit",
+        "notes": "Stated in Knowledge Gap Section"
+      }
+    },
+    {
+      "verbatim": "Microbes: Methodological differences among the existing microbial studies make comparisons across studies difficult.",
+      "coding": {
+        "priority": 2,
+        "subcategory": "Sampling and survey design methods",
+        "specific_need": "",
+        "geographic_area": "CCZ",
+        "scale": "Regional",
+        "gap_type": "Explicit",
+        "notes": ""
+      }
+    },
+    {
+      "verbatim": "This includes knowledge of baseline conditions in these areas, the natural variability of these baseline conditions and the relationship with impacts related to mining.",
+      "coding": {
+        "priority": 4,
+        "subcategory": "Cumulative impacts",
+        "specific_need": "",
+        "geographic_area": "Global",
+        "scale": "Global",
+        "gap_type": "Explicit",
+        "notes": ""
+      }
+    },
+    {
+      "verbatim": "During its review of contractors’ annual reports (see sect. II.C above), the Commission noted that a number of contractors had not provided bathymetric, backscatter and geophysical data in the recommended format and resolution, nor had they consistently supplied the required metadata, as set out in document ISBA/21/LTC/15/Rev.1. To obtain a comprehensive understanding of the extent of this matter, the Commission requested the secretariat to undertake an assessment of these data submissions across the full duration of all exploration contracts in the upcoming intersessional period. The results of this assessment will be considered by the Commission at its next session, and will determine, as appropriate, any further steps needed to facilitate adequate performance with regard to each contractor’s contractual obligations.",
+      "coding": {
+        "priority": 5,
+        "subcategory": "Enhancing transparency of data and research",
+        "specific_need": "",
+        "geographic_area": "Global",
+        "scale": "Global",
+        "gap_type": "Implicit",
+        "notes": ""
+      }
+    },
+    {
+      "verbatim": "Strengthen general EIA processes to ensure a transfer of EIA-related skills between non-DSM activities",
+      "coding": {
+        "priority": 6,
+        "subcategory": "Training programs",
+        "specific_need": "",
+        "geographic_area": "Global",
+        "scale": "Global",
+        "gap_type": "Implicit",
+        "notes": ""
+      }
+    },
+    {
+      "verbatim": "The group noted that the current level of technical, human and financial capacity impinged upon the ability of developing countries to engage in seabed mining and also to evaluate the potential impact of such activities, both within national jurisdiction and in the Area.",
+      "coding": {
+        "priority": 7,
+        "subcategory": "Socioeconomic impacts",
+        "specific_need": "",
+        "geographic_area": "Global",
+        "scale": "Global",
+        "gap_type": "Implicit",
+        "notes": ""
+      }
+    },
+    {
+      "verbatim": "Habitats 9, 10, 11, 12, 19 and 20 are all areas of high nodule abundance (Table 3). Thus, areas of high nodule abundance are not currently well represented within the APEI network.",
+      "coding": {
+        "priority": 8,
+        "subcategory": "APEIs effectiveness",
+        "specific_need": "",
+        "geographic_area": "CCZ",
+        "scale": "APEIs",
+        "gap_type": "Implicit",
+        "notes": ""
+      }
+    },
+    {
+      "verbatim": "The invertebrate megafauna have been evaluated in six of the nine APEIs. Despite this effort however, the total area surveyed represents only a tiny fraction of the 6,000,000 km2 (Lodge et al., 2014) of seabed area in the CCZ (roughly equivalent to the area of a coin in a soccer field) and our evaluations may not represent the areas we aimed to assess.",
+      "coding": {
+        "priority": null,
+        "subcategory": "",
+        "specific_need": "",
+        "geographic_area": "CCZ",
+        "scale": "Regional",
+        "gap_type": "Implicit",
+        "notes": "Data gap"
+      }
+    },
+    {
+      "verbatim": "Sediment Macrofauna: Some abundant macrofaunal species range over 400-900 km, and two occur in both the western and eastern CCZ, spanning a range of ~3000 km. However, the vast majority (~80%) of species appear to be rare and have been collected only at single sites. Thus, as for the metazoan meiofauna, we cannot determine whether most species have small ranges (",
+      "coding": {
+        "priority": 1,
+        "subcategory": "Biotic",
+        "specific_need": "Connectivity",
+        "geographic_area": "CCZ",
+        "scale": "Regional",
+        "gap_type": "Implicit",
+        "notes": "Unable to determine if the variability of species is due to lack or sampling or actual variability - more data is needed"
+      }
+    },
+    {
+      "verbatim": "Invertebrate megafauna: There were mixed results for species ranges. Over 50 morphotypes were shared across distant sites (e.g., APEI 6 and Kiribati, 5000 km separation), and most sites which had reasonable sampling shared at least 20 morphotypes, suggesting large ranges across the CCZ for some invertebrates. However, many morphotypes (102) were only found at one site, indicating potentially relatively narrow species ranges or pseudo-endemism due to under-sampling.",
+      "coding": {
+        "priority": 1,
+        "subcategory": "Biotic",
+        "specific_need": "Connectivity",
+        "geographic_area": "CCZ",
+        "scale": "Regional",
+        "gap_type": "Implicit",
+        "notes": "Unable to determine if the variability of species is due to lack or sampling or actual variability - more data is needed"
+      }
+    },
+    {
+      "verbatim": "Fossilized fauna: Image data varies widely in quality, limiting the ability to resolve smaller fossils, such as shark teeth, or features needed for species identification.",
+      "coding": {
+        "priority": 2,
+        "subcategory": "Image analysis",
+        "specific_need": "",
+        "geographic_area": "CCZ",
+        "scale": "Regional",
+        "gap_type": "Explicit",
+        "notes": ""
+      }
+    },
+    {
+      "verbatim": "Sampling effort during at-sea surveys remains variable between contractors. Greater consideration of the requirements for being able to quantify spatial and temporal variability is recommended.",
+      "coding": {
+        "priority": 2,
+        "subcategory": "",
+        "specific_need": "",
+        "geographic_area": "Global",
+        "scale": "Global",
+        "gap_type": "Implicit",
+        "notes": ""
+      }
+    },
+    {
+      "verbatim": "As introduced previously, image data varies widely in quality, limiting the ability to resolve smaller fossils such as sharks’ teeth, or features needed to accurately assign species identifications.",
+      "coding": {
+        "priority": 1,
+        "subcategory": "Abiotic",
+        "specific_need": "Seabed and sediment properties",
+        "geographic_area": "CCZ",
+        "scale": "Regional",
+        "gap_type": "Explicit",
+        "notes": "Concerning fossilized fauna"
+      }
+    }
+  ],
+  "table2_addressing_research_needs": [
+    {
+      "verbatim": "The REMP should be implemented progressively by the Authority as recommended by the Commission, taking into account external expert views as appropriate. Contractors should give due consideration to the applicable measures and actions of the REMP in carrying out their activities in the Area.",
+      "coding": {
+        "priority": null,
+        "subcategory": "",
+        "specific_need": "",
+        "geographic_area": "Northern Mid-Atlantic Ridge",
+        "scale": "Regional",
+        "gap_type": "Explicit",
+        "notes": ""
+      }
+    },
+    {
+      "verbatim": "Additional resources may be needed to ensure the adequate implementation of the REMP; this should be the subject of a separate detailed proposal to be developed by the secretariat.",
+      "coding": {
+        "priority": null,
+        "subcategory": "",
+        "specific_need": "",
+        "geographic_area": "Northern Mid-Atlantic Ridge",
+        "scale": "Regional",
+        "gap_type": "Explicit",
+        "notes": ""
+      }
+    },
+    {
+      "verbatim": "A collaborative approach will be essential for monitoring and research at the regional scale. To that end, the secretariat should facilitate collaboration among contractors, sponsoring States, scientific communities and programmes, and competent international and regional organizations in the implementation of the priorities. Such collaboration is aimed at bringing together knowledge and resources, supporting the development of thresholds and sharing best practices. Specific collaboration should be directed towards, inter alia: (a) developing mechanisms for reviewing environmental data in the DeepData database; and (b) intercalibration studies to ensure coherence, consistency and comparability within the DeepData database.",
+      "coding": {
+        "priority": 6,
+        "subcategory": "Promoting international cooperation of relevant stakeholders",
+        "specific_need": "",
+        "geographic_area": "Northern Mid-Atlantic Ridge",
+        "scale": "Regional",
+        "gap_type": "Explicit",
+        "notes": ""
+      }
+    },
+    {
+      "verbatim": "The implementation of the research programmes should also create opportunities for capacity-building for developing States, including through collaboration with international and regional organizations and initiatives.",
+      "coding": {
+        "priority": 6,
+        "subcategory": "Capacity building",
+        "specific_need": "",
+        "geographic_area": "Northern Mid-Atlantic Ridge",
+        "scale": "Regional",
+        "gap_type": "Explicit",
+        "notes": ""
+      }
+    },
+    {
+      "verbatim": "Technology will play an important role in future environmental management and monitoring. The secretariat will facilitate a forum on technology development to link engineers, contractors and scientists and to better understand how technology is evolving, the impacts of new technologies, and how technology advancements can improve the ability to monitor the marine environment.",
+      "coding": {
+        "priority": 3,
+        "subcategory": "",
+        "specific_need": "",
+        "geographic_area": "Northern Mid-Atlantic Ridge",
+        "scale": "Regional",
+        "gap_type": "Explicit",
+        "notes": ""
+      }
+    }
+  ]
+}
