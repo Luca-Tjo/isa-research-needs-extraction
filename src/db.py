@@ -347,12 +347,49 @@ def passages_for_document(doc_id: str) -> list[dict]:
 
 
 def mark_classified(passage_ids: list[int]) -> None:
+    """
+    Mark passages as done with stage 3.
+
+    Used both for passages that were genuinely coded and for Other Info
+    passages, which skip coding entirely — "classified" means "stage 3 has
+    finished with this one," not strictly "was assigned a priority."
+    """
     if not passage_ids:
         return
     with _write_lock, connect() as conn:
         conn.executemany(
             "UPDATE passages SET classified = 1 WHERE passage_id = ?",
             [(pid,) for pid in passage_ids],
+        )
+
+
+def passages_to_classify(run_id: str) -> list[dict]:
+    """
+    Passages from a run still needing stage 3 coding.
+
+    Other Info passages are excluded here rather than filtered out by every
+    caller — they have no framework coding to do, so stage 3 should never
+    see them in the first place.
+    """
+    with connect() as conn:
+        rows = conn.execute(
+            """
+            SELECT * FROM passages
+            WHERE run_id = ? AND classified = 0 AND table_target != ?
+            ORDER BY chunk_index, passage_id
+            """,
+            (run_id, TABLE_OTHER_INFO),
+        ).fetchall()
+    return [_decode_passage(r) for r in rows]
+
+
+def delete_passages(passage_ids: list[int]) -> None:
+    """Remove passages identified as duplicates during stage 2 dedup."""
+    if not passage_ids:
+        return
+    with _write_lock, connect() as conn:
+        conn.executemany(
+            "DELETE FROM passages WHERE passage_id = ?", [(pid,) for pid in passage_ids]
         )
 
 
