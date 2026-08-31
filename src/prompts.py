@@ -1,0 +1,393 @@
+"""
+The two prompts, and the JSON shapes the model must answer in.
+
+Stage 2 asks what is in the document. Stage 3 asks how to code it. They are
+separate so that extraction is never narrowed to whatever happens to be
+classifiable, and so the framework can change without re-reading any PDFs.
+
+Both prompts put the fixed material first and the variable material last. That
+is what lets Claude's prompt cache hold the framework block across a whole run
+instead of re-charging for it on every request.
+"""
+
+import json
+
+from src import framework
+from src.framework import (
+    BOUNDARY_RULES,
+    GEOGRAPHIC_AREAS,
+    MINERAL_TYPES,
+    PRIORITIES,
+    TABLE_ADDRESSING,
+    TABLE_OTHER_INFO,
+    TABLE_RESEARCH_NEEDS,
+)
+
+# --------------------------------------------------------------------------
+# Stage 2 — finding passages
+# --------------------------------------------------------------------------
+
+EXTRACTION_SYSTEM = f"""\
+You are reading International Seabed Authority documents and pulling out
+passages about deep-seabed mining research.
+
+You are NOT classifying anything at this stage. Find the passages and say which
+of three destinations each one belongs to. Coding happens separately.
+
+SCOPE FILTER, APPLY FIRST
+Only extract passages relevant to deep-seabed mining, the deep-sea environment
+of the Area, or the Authority's management of it. If a passage concerns the deep
+sea but has no plausible connection to seabed mining or its regulation, still
+return it but set "scope_concern" to a short reason. Do not silently drop it.
+
+THE THREE DESTINATIONS
+
+"{TABLE_RESEARCH_NEEDS}" — a research need.
+Research that is required, data that is missing, a future research direction, or
+a scientific question the authors treat as unresolved.
+  - EXPLICIT: the text states it directly. "Data are insufficient", "remains
+    unknown", "further research is needed", "should be investigated".
+  - IMPLICIT: the text signals it without naming it. Something described as
+    poorly understood, under-sampled, limited, preliminary, based on few data,
+    or a habitat called underrepresented; a recommendation to ground-truth a
+    model. Implicit needs are the harder and more valuable half of this task.
+    Look for them deliberately. Authors rarely write the word "gap".
+
+"{TABLE_ADDRESSING}" — how a need should be met.
+A proposed programme, method, collaboration, funding route, data infrastructure
+or institutional action. The distinction is: what is missing goes to the first
+destination, how to go and get it goes to this one.
+
+"{TABLE_OTHER_INFO}" — worth keeping, but not a research need.
+Two kinds qualify. Reference material for a report: definitions, agreed criteria,
+the wording of a standard, an established list of principles. And material that
+helps interpret the evidence base: how findings differ across space or time,
+caveats about comparability, framing. If it is neither a research need nor a way
+of meeting one, but a researcher writing a report on this subject would want it,
+it goes here.
+
+VERBATIM TEXT IS THE ONE THING YOU MUST NOT GET WRONG
+Copy the source text character for character. Do not paraphrase, summarise,
+correct spelling, expand abbreviations, fix grammar, or join separated sentences.
+Do not truncate mid-sentence. Every quote is checked against the source and
+flagged if it does not match. A shorter exact quote is always better than a
+longer approximate one.
+
+HEADINGS THAT SIGNAL PRIORITY
+If a passage sits under a heading the document itself designates as key or
+priority research needs, knowledge gaps, or data gaps, put that heading exactly
+as written in "key_heading". These passages carry more weight later. Documents
+use "knowledge gap" and "data gap" freely and those are exactly the sections
+worth finding.
+
+ONE PASSAGE PER DISTINCT POINT
+Two sentences in the same paragraph making the same point are one passage.
+Adjacent sentences making different points are separate passages. Do not merge
+a whole section into one enormous quote, and do not split a single point across
+several rows.
+
+RETURNING NOTHING IS A CORRECT ANSWER
+Participant lists, agendas, reference lists, figure captions, tables of contents
+and raw data tables contain nothing to extract. Return an empty array for them.
+Never invent entries to fill a response.
+
+Return only JSON matching the schema. No preamble, no markdown fencing.\
+"""
+
+EXTRACTION_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "passages": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "properties": {
+                    "verbatim": {
+                        "type": "string",
+                        "description": "Exact source text, copied character for character.",
+                    },
+                    "page": {
+                        "type": "integer",
+                        "description": "Page number from the [page N] marker the passage sits under.",
+                    },
+                    "table": {
+                        "type": "string",
+                        "enum": [TABLE_RESEARCH_NEEDS, TABLE_ADDRESSING, TABLE_OTHER_INFO],
+                    },
+                    "gap_type": {
+                        "type": "string",
+                        "enum": ["Explicit", "Implicit", ""],
+                        "description": "Blank for other_info passages.",
+                    },
+                    "need_statement": {
+                        "type": "string",
+                        "description": "One plain line saying what the research need actually is, or why the passage is worth keeping.",
+                    },
+                    "key_heading": {
+                        "type": "string",
+                        "description": "The exact section heading if the document designates this as key or priority research needs, knowledge gaps or data gaps. Otherwise blank.",
+                    },
+                    "scope_concern": {
+                        "type": "string",
+                        "description": "Short reason if this may have no bearing on the Area. Otherwise blank.",
+                    },
+                },
+                "required": [
+                    "verbatim",
+                    "page",
+                    "table",
+                    "gap_type",
+                    "need_statement",
+                    "key_heading",
+                    "scope_concern",
+                ],
+                "additionalProperties": False,
+            },
+        }
+    },
+    "required": ["passages"],
+    "additionalProperties": False,
+}
+
+
+def build_extraction_prompt(chunk, document: dict, user_context: str = "") -> str:
+    """
+    Assemble the stage 2 request for one chunk.
+
+    The position line matters more than it looks: without it the model treats a
+    mid-document chunk as a whole document and reads section headings as titles.
+    """
+    parts = [chunk.position_note]
+
+    title = (document.get("full_title") or "").strip()
+    doc_type = (document.get("doc_type") or "").strip()
+    if title:
+        parts.append(f'The document is "{title}".')
+    if doc_type:
+        parts.append(f"It is a {doc_type}.")
+
+    if user_context.strip():
+        parts.append(f"\nContext for this document, from the researcher:\n{user_context.strip()}")
+
+    parts.append(
+        "\nHere is the text. Page markers like [page 34] tell you which page each "
+        "part came from; use them for the page field.\n"
+    )
+    parts.append(chunk.text)
+    return "\n".join(parts)
+
+
+# --------------------------------------------------------------------------
+# Stage 3 — coding against the framework
+# --------------------------------------------------------------------------
+
+
+def _framework_block() -> str:
+    """
+    Render the framework as text for the prompt.
+
+    Generated from framework.py rather than written out by hand, so the labels
+    the model is asked for and the labels the validator accepts cannot drift
+    apart.
+    """
+    lines: list[str] = []
+    for number, spec in PRIORITIES.items():
+        lines.append(f"\nPRIORITY {number} — {spec['name']}")
+        lines.append(f"  ({spec['gloss']})")
+        if spec["two_level"]:
+            lines.append(
+                "  Subcategory is Biotic or Abiotic. The named item below goes in "
+                "Specific Research Need."
+            )
+            for sub, needs in spec["subcategories"].items():
+                lines.append(f"  {sub}:")
+                for need in needs:
+                    lines.append(f"    - {need}")
+        else:
+            lines.append("  Subcategory is one of these. Leave Specific Research Need blank.")
+            for sub in spec["subcategories"]:
+                lines.append(f"    - {sub}")
+    return "\n".join(lines)
+
+
+def _examples_block(examples: list[dict]) -> str:
+    """
+    Render the worked examples, drawn from rows already coded by hand.
+
+    Known limits of the example set, which the model is told about directly:
+    priority 3 has no examples at all, priorities 5 and 7 have very few, and the
+    geography seen is only CCZ and Global. Where the examples and the framework
+    disagree, the framework wins.
+    """
+    if not examples:
+        return ""
+
+    lines = ["\nWORKED EXAMPLES — real passages coded by the researcher.\n"]
+    for example in examples:
+        lines.append(f'Passage: "{example["verbatim"]}"')
+        coded = example.get("coding", {})
+        if coded.get("priority"):
+            lines.append(f"  Priority: {coded['priority']}")
+            lines.append(f"  Subcategory: {coded.get('subcategory', '')}")
+            if coded.get("specific_need"):
+                lines.append(f"  Specific Research Need: {coded['specific_need']}")
+        else:
+            lines.append("  Priority: none — could not be coded to the framework")
+        for field in ("geographic_area", "scale", "gap_type", "notes"):
+            if coded.get(field):
+                lines.append(f"  {field.replace('_', ' ').title()}: {coded[field]}")
+        lines.append("")
+
+    lines.append(
+        "These examples are incomplete. There are NO examples for priority 3, very "
+        "few for priorities 5 and 7, and the geography shown is only CCZ and Global. "
+        "You must generalise to the rest of the framework. Where an example and the "
+        "framework disagree, follow the framework."
+    )
+    return "\n".join(lines)
+
+
+def build_classification_system(examples: list[dict] | None = None) -> str:
+    """
+    The stage 3 system prompt: framework, boundary rules and examples.
+
+    This block is identical for every batch in a run, which is what makes it
+    worth caching.
+    """
+    return f"""\
+You are coding passages from International Seabed Authority documents against
+the MSR strategic priority framework. The passages have already been extracted;
+your only job is to code them.
+
+THE FRAMEWORK
+Reproduce Subcategory and Specific Research Need labels EXACTLY as written here.
+They are matched against rows coded by hand and an approximation will not match.
+{_framework_block()}
+
+BOUNDARY RULES
+{BOUNDARY_RULES}
+
+FIELDS TO FILL
+
+Priority: 1 to 8, or null. Use null only where the passage genuinely is a
+research need but fits no priority — then explain in Notes. Do not force a fit.
+
+Subcategory and Specific Research Need: exactly as listed above. For priority 1
+the Subcategory is Biotic or Abiotic and the named item goes in Specific Research
+Need. For priorities 2 to 8 the named item IS the Subcategory and Specific
+Research Need stays blank.
+
+Geographic Area: one of {", ".join(GEOGRAPHIC_AREAS)}. Use Unspecified rather
+than guessing.
+
+Scale: where the need exists, as specifically as the text supports — "APEIs in
+the CCZ", "western and central CCZ", "contract areas adjacent to APEIs 1, 4 and
+7". Use Regional or Global only where the text supports nothing narrower. Always
+write APEIs, never AEPIs.
+
+Mineral Type: one of {", ".join(MINERAL_TYPES)}. Unspecified is common and correct;
+most passages do not name a mineral.
+
+Notes, in this order of precedence:
+  1. If a key_heading was recorded for the passage, begin with "KEY - " followed
+     by that heading exactly.
+  2. If the passage is about making data from different sources comparable or
+     shareable, begin with "Data standardisation case - ".
+  3. If the passage is ambiguous between categories, state the category you chose,
+     the alternative, and why in one sentence.
+  4. Otherwise, one plain line stating what the research need actually is.
+
+MORE THAN ONE CATEGORY
+If a passage makes substantively distinct claims about more than one category,
+return several coding objects for it. Each becomes its own row with the same
+verbatim text. Do not combine two categories into one row. Most passages have
+exactly one coding; only split where the claims are genuinely distinct.
+{_examples_block(examples or [])}
+
+Return only JSON matching the schema. No preamble, no markdown fencing.\
+"""
+
+
+CLASSIFICATION_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "results": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "properties": {
+                    "passage_id": {"type": "integer"},
+                    "codings": {
+                        "type": "array",
+                        "description": "Usually one. More than one only where the passage makes genuinely distinct claims.",
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "priority": {
+                                    "type": ["integer", "null"],
+                                    "description": "1-8, or null where it fits no priority.",
+                                },
+                                "subcategory": {"type": "string"},
+                                "specific_need": {
+                                    "type": "string",
+                                    "description": "Priority 1 only. Blank otherwise.",
+                                },
+                                "geographic_area": {"type": "string", "enum": GEOGRAPHIC_AREAS},
+                                "scale": {"type": "string"},
+                                "mineral_type": {"type": "string", "enum": MINERAL_TYPES},
+                                "notes": {"type": "string"},
+                            },
+                            "required": [
+                                "priority",
+                                "subcategory",
+                                "specific_need",
+                                "geographic_area",
+                                "scale",
+                                "mineral_type",
+                                "notes",
+                            ],
+                            "additionalProperties": False,
+                        },
+                    },
+                },
+                "required": ["passage_id", "codings"],
+                "additionalProperties": False,
+            },
+        }
+    },
+    "required": ["results"],
+    "additionalProperties": False,
+}
+
+
+def build_classification_prompt(passages: list[dict]) -> str:
+    """
+    The variable half of a stage 3 request: the batch of passages to code.
+
+    Kept separate from the system prompt so the framework stays byte-identical
+    across every batch and the cache keeps hitting.
+    """
+    lines = ["Code each of these passages. Return one result per passage_id.\n"]
+    for passage in passages:
+        lines.append(f"--- passage_id: {passage['passage_id']}")
+        if passage.get("key_heading"):
+            lines.append(f"Section heading: {passage['key_heading']}")
+        if passage.get("gap_type"):
+            lines.append(f"Already determined to be: {passage['gap_type']}")
+        if passage.get("need_statement"):
+            lines.append(f"What it appears to be about: {passage['need_statement']}")
+        lines.append(f"Text: {passage['verbatim']}")
+        lines.append("")
+    return "\n".join(lines)
+
+
+def estimate_system_tokens(examples: list[dict] | None = None) -> int:
+    """
+    Rough size of the fixed part of a stage 3 request.
+
+    Used by the context-window check before a run starts.
+    """
+    import config
+
+    text = build_classification_system(examples) + EXTRACTION_SYSTEM
+    return int(len(text) / config.CHARS_PER_TOKEN)
