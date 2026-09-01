@@ -20,6 +20,7 @@ from src.providers.base import (
     OllamaNotRunning,
     Provider,
     ProviderError,
+    Truncated,
 )
 
 # Local generation on this hardware can genuinely take several minutes for one
@@ -73,6 +74,19 @@ class OllamaProvider(Provider):
 
         body = response.json()
         text = body.get("message", {}).get("content", "")
+
+        # Ollama's equivalent of the other two providers' finish reason: it
+        # reports "length" when generation stopped because num_predict ran
+        # out rather than because the model finished. The local models have
+        # the smallest output ceiling of the three by a wide margin (8k
+        # against 64k), so this is the provider most likely to hit it.
+        if body.get("done_reason") == "length":
+            raise Truncated(
+                text,
+                input_tokens=body.get("prompt_eval_count", 0) or 0,
+                output_tokens=body.get("eval_count", 0) or 0,
+            )
+
         parsed = self.parse_reply(text)
 
         return CompletionResult(

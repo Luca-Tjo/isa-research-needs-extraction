@@ -133,3 +133,28 @@ main { flex: 1; padding: 12px 20px; min-height: 0; }
 .range-selected {
   background-color: #cfe3fc !important;
 }
+
+/* Outcomes of runs that have finished. Three tones, because there are three
+   genuinely different things that can happen and only one of them is fine:
+   a clean finish, a finish that lost part of the document, and a failure. */
+.outcome-bar { display: flex; flex-direction: column; gap: 6px; margin-top: 8px; }
+.outcome {
+  position: relative;
+  padding: 8px 28px 8px 10px;
+  border-radius: 4px;
+  border-left: 3px solid;
+  font-size: 13px;
+  background: #f5f7fa;
+}
+.outcome.good { border-color: #1a7f37; }
+.outcome.warn { border-color: #b26a00; background: #fdf6ec; }
+.outcome.bad  { border-color: #b42318; background: #fdf1f0; }
+.outcome-detail { color: #52606d; margin-top: 2px; }
+.outcome-warning { color: #8a4b00; margin-top: 4px; font-weight: 600; }
+.outcome.bad .outcome-detail { color: #8a2a22; }
+.outcome-dismiss {
+  position: absolute; top: 4px; right: 6px;
+  border: none; background: none; cursor: pointer;
+  font-size: 16px; line-height: 1; color: #7b8794;
+}
+.outcome-dismiss:hover { color: #1f2933; }

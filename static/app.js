@@ -305,6 +305,7 @@ function pollRuns() {
       previouslyActiveRunIds = nowActiveIds;
 
       renderStatusBar(data.active);
+      renderOutcomes(data.recent);
       if (justFinished) loadTable(currentTable);
     })
     .catch(() => {});
@@ -338,6 +339,64 @@ function renderStatusBar(activeRuns) {
       return `<div class="lane"><h3>${label}</h3>${items}</div>`;
     })
     .join("");
+}
+
+// --------------------------------------------------------------------------
+// What happened to runs that have finished
+// --------------------------------------------------------------------------
+//
+// A run drops out of the status bar the moment it ends, because
+// db.active_runs() excludes finished work by design. That left every outcome
+// invisible: the completion summary and the error field were both written to
+// the database and never read by anything. A document that failed outright,
+// one that finished having silently lost a chunk, and one that worked
+// perfectly all looked identical from the screen — the row simply vanished.
+// /api/runs already returned `recent` alongside `active`; this is what reads
+// it.
+
+const dismissedRuns = new Set();
+
+function renderOutcomes(recentRuns) {
+  const bar = document.getElementById("outcome-bar");
+  const finished = (recentRuns || [])
+    .filter((r) => (r.status === "done" || r.status === "failed") && !dismissedRuns.has(r.run_id))
+    .slice(0, 4);
+
+  if (finished.length === 0) {
+    bar.innerHTML = "";
+    bar.hidden = true;
+    return;
+  }
+  bar.hidden = false;
+
+  bar.innerHTML = finished
+    .map((run) => {
+      // A finished run carries a warning whenever part of the document did
+      // not make it through — chunks that failed, or that hit the model's
+      // output limit. Shown on a run whose status is "done" precisely
+      // because that is the case a person cannot otherwise detect.
+      const failed = run.status === "failed";
+      const warned = !failed && run.error;
+      const tone = failed ? "bad" : warned ? "warn" : "good";
+      const heading = failed ? "Failed" : warned ? "Finished with gaps" : "Finished";
+      const detail = failed ? run.error : run.message;
+      const warning = warned ? `<div class="outcome-warning">${escapeHtml(run.error)}</div>` : "";
+      return `
+        <div class="outcome ${tone}">
+          <button class="outcome-dismiss" data-run="${run.run_id}" title="Dismiss">&times;</button>
+          <strong>${escapeHtml(run.doc_id || "")} — ${heading}</strong>
+          <div class="outcome-detail">${escapeHtml(detail || "")}</div>
+          ${warning}
+        </div>`;
+    })
+    .join("");
+
+  for (const button of bar.querySelectorAll(".outcome-dismiss")) {
+    button.addEventListener("click", () => {
+      dismissedRuns.add(button.dataset.run);
+      renderOutcomes(recentRuns);
+    });
+  }
 }
 
 // --------------------------------------------------------------------------

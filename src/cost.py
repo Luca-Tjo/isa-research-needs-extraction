@@ -54,7 +54,20 @@ class CostEstimate:
 # batch response is a handful of coding objects per passage. These are rough
 # multipliers used only for the up-front estimate, before any real chunk has
 # been built or any real response has been seen.
-ASSUMED_PASSAGES_PER_CHUNK = 8
+#
+# The passage count was 8, guessed before any document had been run. The
+# first real measurement contradicted it badly: the three 20-page chunks of
+# document 0032 produced at least 38, 8 and 33 passages. A policy document
+# whose own text contains a table of knowledge gaps yields far more per page
+# than a guess based on prose assumed. 25 is the mean of those three, and the
+# two large ones are floors rather than counts — they were still going when
+# the output limit stopped them.
+#
+# Corrected upward rather than left alone because this number feeds the
+# confirmation dialog, and that dialog is the tool's only guard against an
+# unexpected bill. Of the two ways to be wrong, quoting three times less than
+# the real cost is the one that matters.
+ASSUMED_PASSAGES_PER_CHUNK = 25
 ASSUMED_OUTPUT_TOKENS_PER_PASSAGE_STAGE2 = 120  # verbatim text + the surrounding fields
 ASSUMED_OUTPUT_TOKENS_PER_PASSAGE_STAGE3 = 90  # one coding object
 

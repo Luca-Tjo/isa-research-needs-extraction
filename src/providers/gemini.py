@@ -23,6 +23,7 @@ from src.providers.base import (
     Provider,
     ProviderError,
     RateLimited,
+    Truncated,
 )
 
 
@@ -66,9 +67,24 @@ class GeminiProvider(Provider):
             raise ProviderError(f"Gemini returned {code}: {exc}") from exc
 
         text = response.text or ""
-        parsed = self.parse_reply(text)
-
         usage = response.usage_metadata
+
+        # Same reasoning as the Claude adapter: a cut-off reply has to be
+        # recognised from the finish reason, before the JSON parse fails and
+        # sends it down the wrong retry path. Gemini reports this per
+        # candidate, and as an enum whose name is compared rather than the
+        # enum itself, so the check does not break if the SDK moves it.
+        candidates = getattr(response, "candidates", None) or []
+        finish_reason = getattr(candidates[0], "finish_reason", None) if candidates else None
+        if finish_reason is not None and getattr(finish_reason, "name", str(finish_reason)) == "MAX_TOKENS":
+            raise Truncated(
+                text,
+                input_tokens=getattr(usage, "prompt_token_count", 0) or 0,
+                output_tokens=getattr(usage, "candidates_token_count", 0) or 0,
+                cached_tokens=getattr(usage, "cached_content_input_token_count", 0) or 0,
+            )
+
+        parsed = self.parse_reply(text)
         return CompletionResult(
             parsed=parsed,
             raw_text=text,

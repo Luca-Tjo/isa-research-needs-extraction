@@ -186,9 +186,8 @@ def run_extraction(
     total_found = 0
     total_unverified = 0
     done_count = 0
-
-    def process_one(chunk: Chunk):
-        return chunk, *extract_from_chunk(provider, chunk, document, user_context, max_tokens)
+    failed_chunks: list[int] = []
+    truncated_chunks: list[int] = []
 
     def handle_result(chunk: Chunk, records: list[dict], result_or_error) -> None:
         nonlocal total_found, total_unverified, done_count
@@ -200,30 +199,45 @@ def run_extraction(
         total_unverified += sum(1 for r in records if not r["verbatim_verified"])
         done_count += 1
 
+        # A chunk that produced nothing because the call failed, and one that
+        # produced nothing because there was genuinely nothing in it, are the
+        # same number here and completely different facts. Recording which is
+        # which is the whole point: a run that lost a chunk must not be able
+        # to report itself as a clean success — see _completion_message in
+        # pipeline.py, where these end up on screen.
+        if isinstance(result_or_error, Exception):
+            failed_chunks.append(chunk.index)
+        elif getattr(result_or_error, "truncated", False):
+            truncated_chunks.append(chunk.index)
+
         if on_chunk_done:
             on_chunk_done(done_count, len(chunks), total_found, result_or_error)
 
+    def run_one(chunk: Chunk):
+        """
+        One chunk, with its failure contained.
+
+        Used by both lanes. Previously only the concurrent path caught a
+        failing chunk, which meant the same broken chunk lost one chunk of a
+        cloud run and the entire remainder of a local one — the lane a
+        confidential document is required to use, and the slowest to redo.
+        """
+        try:
+            return extract_from_chunk(provider, chunk, document, user_context, max_tokens)
+        except Exception as exc:
+            log.warning("Chunk %s of run %s failed: %s", chunk.index, run_id, exc)
+            return [], exc
+
     if max_workers <= 1:
         for chunk in chunks:
-            records, result = extract_from_chunk(provider, chunk, document, user_context, max_tokens)
+            records, result = run_one(chunk)
             handle_result(chunk, records, result)
     else:
         with ThreadPoolExecutor(max_workers=max_workers) as pool:
-            futures = {
-                pool.submit(extract_from_chunk, provider, chunk, document, user_context, max_tokens): chunk
-                for chunk in chunks
-            }
+            futures = {pool.submit(run_one, chunk): chunk for chunk in chunks}
             for future in as_completed(futures):
                 chunk = futures[future]
-                try:
-                    records, result = future.result()
-                except Exception as exc:
-                    # One chunk failing should not lose every other chunk's
-                    # work — log it, count it as done with nothing found, and
-                    # let the rest of the document finish.
-                    log.warning("Chunk %s of run %s failed: %s", chunk.index, run_id, exc)
-                    handle_result(chunk, [], exc)
-                    continue
+                records, result = future.result()
                 handle_result(chunk, records, result)
 
     removed = dedupe_run(run_id)
@@ -234,4 +248,7 @@ def run_extraction(
         "duplicates_removed": removed,
         "unverified_quotes": total_unverified,
         "other_info_written": other_info_written,
+        "failed_chunks": sorted(failed_chunks),
+        "truncated_chunks": sorted(truncated_chunks),
+        "chunks_total": len(chunks),
     }

@@ -23,6 +23,7 @@ from src.providers.base import (
     Provider,
     ProviderError,
     RateLimited,
+    Truncated,
 )
 
 
@@ -100,9 +101,24 @@ class ClaudeProvider(Provider):
             raise ProviderError(f"Could not reach Claude: {exc}") from exc
 
         text = next((b.text for b in response.content if b.type == "text"), "")
-        parsed = self.parse_reply(text)
-
         usage = response.usage
+
+        # Checked BEFORE parsing, not after. A reply cut off at max_tokens is
+        # invalid JSON, so parse_reply would raise MalformedResponse first and
+        # the retry loop would answer a truncation with a "return valid JSON"
+        # instruction — which cannot help, because the JSON was already valid
+        # and simply had no room to close. Reading stop_reason is the only way
+        # to tell the two apart; structured output guarantees well-formed JSON
+        # but guarantees nothing about it fitting.
+        if response.stop_reason == "max_tokens":
+            raise Truncated(
+                text,
+                input_tokens=usage.input_tokens,
+                output_tokens=usage.output_tokens,
+                cached_tokens=getattr(usage, "cache_read_input_tokens", 0) or 0,
+            )
+
+        parsed = self.parse_reply(text)
         return CompletionResult(
             parsed=parsed,
             raw_text=text,

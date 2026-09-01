@@ -27,11 +27,31 @@ from src.providers.base import ProviderError
 
 log = logging.getLogger(__name__)
 
-# Generous ceilings, not tight budgets — a reply that gets cut off mid-object
-# is worse than a slightly larger request. See config.py for where the
-# provider's own max_output is enforced separately.
-STAGE2_MAX_TOKENS = 4000
-STAGE3_MAX_TOKENS = 4000
+# How much room each stage asks for, capped at what the model can actually
+# emit. These were flat 4,000s, which was not generous at all: on document
+# 0032 two chunks of three were cut off at 4,000 and 71 complete passages —
+# including the document's own summary table of knowledge gaps — were thrown
+# away while the run reported "done, 8 passages found". A single 20-page chunk
+# of that document was still going strong at 38 objects when the ceiling hit.
+#
+# Nothing is spent by raising these: max_tokens is a limit, not an order, and
+# a model that finishes in 900 tokens is billed for 900 either way. The
+# numbers are 4x headroom over the largest real reply measured. Truncation is
+# now also detected and recovered from rather than silently discarded (see
+# providers/base.py), so these are the point at which it becomes rare rather
+# than the only thing standing between a chunk and the bin.
+STAGE2_TARGET_MAX_TOKENS = 16_000
+STAGE3_TARGET_MAX_TOKENS = 8_000
+
+
+def _output_room(model_spec: dict, target: int) -> int:
+    """
+    What to ask a given model for, never above what it can produce.
+
+    Ollama's local models cap at 8k against the cloud models' 64k, so the
+    target alone would be an invalid request there rather than a generous one.
+    """
+    return min(target, model_spec["max_output"])
 
 # How many chunks the cloud lane sends at once. The local lane always uses 1
 # — see the note in extract.run_extraction for why more would not help.
@@ -178,7 +198,7 @@ def process_run(run_id: str) -> None:
             document,
             run.get("user_context") or "",
             run_id,
-            max_tokens=STAGE2_MAX_TOKENS,
+            max_tokens=_output_room(model_spec, STAGE2_TARGET_MAX_TOKENS),
             max_workers=concurrency,
             on_chunk_done=on_chunk_done,
         )
@@ -206,7 +226,7 @@ def process_run(run_id: str) -> None:
             provider,
             run_id,
             examples=example_list,
-            max_tokens=STAGE3_MAX_TOKENS,
+            max_tokens=_output_room(model_spec, STAGE3_TARGET_MAX_TOKENS),
             on_batch_done=on_batch_done,
         )
     except ProviderError as exc:
@@ -232,7 +252,41 @@ def process_run(run_id: str) -> None:
         rows_written=rows_written,
         finished_at=_now(),
         message=_completion_message(page_summary, extraction_summary, classification_totals),
+        error=_loss_warning(extraction_summary),
     )
+
+
+def _loss_warning(extraction_summary: dict) -> str:
+    """
+    The one thing a finished run must say out loud if it is true: part of this
+    document was not read.
+
+    Written to the run's error field even though the status is "done",
+    because that is exactly what it is — the run completed, and something
+    still went wrong, and the interface shows this field in red. A chunk lost
+    to a failed call leaves no other trace: the passage count simply comes out
+    lower, which is indistinguishable from a document that had less in it.
+    """
+    failed = extraction_summary.get("failed_chunks") or []
+    truncated = extraction_summary.get("truncated_chunks") or []
+    total = extraction_summary.get("chunks_total", 0)
+    if not failed and not truncated:
+        return ""
+
+    parts = []
+    if failed:
+        parts.append(
+            f"{len(failed)} of {total} chunks could not be read at all "
+            f"(chunk{'s' if len(failed) > 1 else ''} {', '.join(str(i) for i in failed)}) — "
+            f"whatever those pages contained is missing from this document's rows"
+        )
+    if truncated:
+        parts.append(
+            f"{len(truncated)} of {total} chunks hit the model's output limit; what the model "
+            f"had written by that point was recovered, but it may have had more to say "
+            f"(chunk{'s' if len(truncated) > 1 else ''} {', '.join(str(i) for i in truncated)})"
+        )
+    return ". ".join(parts) + "."
 
 
 def _completion_message(page_summary: dict, extraction_summary: dict, classification_totals: dict) -> str:
