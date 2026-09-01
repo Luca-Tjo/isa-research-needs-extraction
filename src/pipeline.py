@@ -21,7 +21,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 import config
-from src import chunker, classify, db, examples, extract, pdf_extract, prompts
+from src import chunker, classify, cost, db, examples, extract, pdf_extract, prompts
 from src.providers import get_provider
 from src.providers.base import ProviderError
 
@@ -118,10 +118,51 @@ def process_run(run_id: str) -> None:
 
     db.update_run(run_id, chunks_total=len(chunks), message=shrink_note)
 
+    # --- Running spend, accumulated across both stages ------------------------
+    # Real dollars, computed from what the provider's own response actually
+    # reported using each call — never an estimate. Written to the run
+    # record after every chunk and every batch, which is what lets the
+    # spend panel in the interface update live while a run is still going,
+    # not only once it finishes. Ollama's cost is always zero, so this runs
+    # unconditionally rather than branching on provider.
+    usage_totals = {"input_tokens": 0, "output_tokens": 0, "cached_tokens": 0}
+
+    def record_usage(usage_or_result) -> None:
+        if usage_or_result is None or isinstance(usage_or_result, Exception):
+            return  # a failed chunk or batch reported nothing billable
+        if isinstance(usage_or_result, dict):
+            input_tokens = usage_or_result.get("input_tokens", 0)
+            output_tokens = usage_or_result.get("output_tokens", 0)
+            cached_tokens = usage_or_result.get("cached_tokens", 0)
+        else:
+            input_tokens = usage_or_result.input_tokens
+            output_tokens = usage_or_result.output_tokens
+            cached_tokens = usage_or_result.cached_tokens
+
+        usage_totals["input_tokens"] += input_tokens
+        usage_totals["output_tokens"] += output_tokens
+        usage_totals["cached_tokens"] += cached_tokens
+
+        estimate = cost.actual_cost_from_usage(
+            provider_key,
+            model_id,
+            usage_totals["input_tokens"],
+            usage_totals["output_tokens"],
+            usage_totals["cached_tokens"],
+        )
+        db.update_run(
+            run_id,
+            input_tokens=usage_totals["input_tokens"],
+            output_tokens=usage_totals["output_tokens"],
+            cached_tokens=usage_totals["cached_tokens"],
+            actual_cost=round(estimate.total_cost, 6),
+        )
+
     # --- Stage 2: extract passages ------------------------------------------
     db.update_run(run_id, status="extracting", stage="Finding research needs")
 
-    def on_chunk_done(done: int, total: int, found_so_far: int, _result) -> None:
+    def on_chunk_done(done: int, total: int, found_so_far: int, result) -> None:
+        record_usage(result)
         db.update_run(
             run_id,
             chunks_done=done,
@@ -151,7 +192,8 @@ def process_run(run_id: str) -> None:
     db.update_run(run_id, status="classifying", stage="Coding against the framework")
     example_list = examples.load_examples()
 
-    def on_batch_done(done: int, total: int, totals: dict) -> None:
+    def on_batch_done(done: int, total: int, totals: dict, usage: dict) -> None:
+        record_usage(usage)
         written = sum(totals.values())
         db.update_run(
             run_id,

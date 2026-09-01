@@ -150,7 +150,7 @@ def run_classification(
 
     for start in range(0, len(to_code), batch_size):
         batch = to_code[start : start + batch_size]
-        rows_by_table, answered_ids, _result = classify_batch(provider, batch, examples, max_tokens)
+        rows_by_table, answered_ids, result = classify_batch(provider, batch, examples, max_tokens)
         written = store_coded_rows(run_id, rows_by_table)
         for table, count in written.items():
             totals[table] = totals.get(table, 0) + count
@@ -158,6 +158,14 @@ def run_classification(
         db.mark_classified(list(answered_ids))
 
         if on_batch_done:
-            on_batch_done(min(start + batch_size, len(to_code)), len(to_code), totals)
+            # Usage is for THIS batch only, not a running total — the caller
+            # (pipeline.py) accumulates across both stages itself, since a
+            # run's cost is stage 2 and stage 3 combined.
+            usage = {
+                "input_tokens": result.input_tokens,
+                "output_tokens": result.output_tokens,
+                "cached_tokens": result.cached_tokens,
+            }
+            on_batch_done(min(start + batch_size, len(to_code)), len(to_code), totals, usage)
 
     return totals

@@ -246,6 +246,33 @@ def api_run(run_id):
     return jsonify(run)
 
 
+@app.route("/api/spend")
+def api_spend():
+    """
+    What this tool has spent so far, per provider, in real dollars.
+
+    Not a live balance from Google or Anthropic — neither exposes that
+    through their API at all, only through their own billing consoles.
+    This is a running total of what THIS TOOL has actually spent, computed
+    from the token counts each provider's own response reported, updated
+    live as runs progress rather than only once they finish.
+    """
+    spend = db.total_spend_by_provider()
+    result = []
+    for key, spec in config.PROVIDERS.items():
+        row = spend.get(key, {})
+        result.append(
+            {
+                "provider": key,
+                "label": spec["label"],
+                "local": spec["local"],
+                "total_cost": round(row.get("total_cost", 0.0), 4),
+                "run_count": row.get("run_count", 0),
+            }
+        )
+    return jsonify(result)
+
+
 # --------------------------------------------------------------------------
 # The grid
 # --------------------------------------------------------------------------

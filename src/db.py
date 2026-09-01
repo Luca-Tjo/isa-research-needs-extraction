@@ -66,7 +66,11 @@ CREATE TABLE IF NOT EXISTS runs (
     message       TEXT,
     error         TEXT,
     started_at    TEXT,
-    finished_at   TEXT
+    finished_at   TEXT,
+    input_tokens  INTEGER DEFAULT 0,  -- running total, updated live as the run progresses
+    output_tokens INTEGER DEFAULT 0,
+    cached_tokens INTEGER DEFAULT 0,
+    actual_cost   REAL DEFAULT 0.0    -- real dollars, from the provider's own reported usage -- never an estimate
 );
 
 CREATE TABLE IF NOT EXISTS passages (
@@ -179,6 +183,28 @@ def init() -> None:
         for name in CODED_TABLES:
             conn.executescript(CODED_TABLE_SQL.format(name=name))
         conn.executescript(OTHER_INFO_SQL)
+        _migrate_runs_table(conn)
+
+
+# Columns added to `runs` after it was first created. CREATE TABLE IF NOT
+# EXISTS does nothing to a table that already exists, so anyone who ran the
+# tool before the spend tracker was added would otherwise hit "no such
+# column" the first time a run tried to record its cost. Checked and added
+# here instead, once, so an existing database upgrades in place rather than
+# needing to be deleted.
+_RUNS_MIGRATIONS = {
+    "input_tokens": "INTEGER DEFAULT 0",
+    "output_tokens": "INTEGER DEFAULT 0",
+    "cached_tokens": "INTEGER DEFAULT 0",
+    "actual_cost": "REAL DEFAULT 0.0",
+}
+
+
+def _migrate_runs_table(conn: sqlite3.Connection) -> None:
+    existing = {row["name"] for row in conn.execute("PRAGMA table_info(runs)").fetchall()}
+    for column, definition in _RUNS_MIGRATIONS.items():
+        if column not in existing:
+            conn.execute(f"ALTER TABLE runs ADD COLUMN {column} {definition}")
 
 
 # --------------------------------------------------------------------------
@@ -295,6 +321,34 @@ def recent_runs(limit: int = 20) -> list[dict]:
             "SELECT * FROM runs ORDER BY started_at DESC LIMIT ?", (limit,)
         ).fetchall()
     return [dict(r) for r in rows]
+
+
+def total_spend_by_provider() -> dict[str, dict]:
+    """
+    What this tool has actually spent, per provider, in real dollars.
+
+    Not the same thing as the balance sitting in a Google or Anthropic
+    account — neither of those exposes that figure through their API at all,
+    only through their own billing consoles — this is a running total of
+    what THIS TOOL has spent, computed from the real token counts each
+    provider's own response reported. Includes runs still in progress, since
+    actual_cost is updated live as a run goes rather than only once it
+    finishes.
+    """
+    with connect() as conn:
+        rows = conn.execute(
+            """
+            SELECT provider,
+                   COUNT(*) AS run_count,
+                   COALESCE(SUM(actual_cost), 0.0) AS total_cost,
+                   COALESCE(SUM(input_tokens), 0) AS total_input_tokens,
+                   COALESCE(SUM(output_tokens), 0) AS total_output_tokens
+            FROM runs
+            WHERE status != 'cancelled'
+            GROUP BY provider
+            """
+        ).fetchall()
+    return {row["provider"]: dict(row) for row in rows}
 
 
 # --------------------------------------------------------------------------

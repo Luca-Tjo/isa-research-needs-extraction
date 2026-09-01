@@ -15,6 +15,8 @@ document.addEventListener("DOMContentLoaded", () => {
   wireFilters();
   pollRuns();
   setInterval(pollRuns, 3000);
+  pollSpend();
+  setInterval(pollSpend, 3000);
 });
 
 // --------------------------------------------------------------------------
@@ -313,6 +315,31 @@ function renderStatusBar(activeRuns) {
         })
         .join("");
       return `<div class="lane"><h3>${label}</h3>${items}</div>`;
+    })
+    .join("");
+}
+
+// --------------------------------------------------------------------------
+// Spend so far — what this tool has actually spent, per provider
+// --------------------------------------------------------------------------
+
+function pollSpend() {
+  fetch("/api/spend")
+    .then((r) => r.json())
+    .then(renderSpendBar)
+    .catch(() => {});
+}
+
+function renderSpendBar(providers) {
+  const bar = document.getElementById("spend-bar");
+  bar.innerHTML = providers
+    .map((p) => {
+      if (p.local) {
+        return `<span class="spend-item">${p.label}: <span class="spend-amount free">local, no cost</span></span>`;
+      }
+      const amount = p.total_cost > 0 ? `$${p.total_cost.toFixed(2)}` : "$0.00";
+      const docs = p.run_count > 0 ? ` across ${p.run_count} document${p.run_count === 1 ? "" : "s"}` : "";
+      return `<span class="spend-item">${p.label} spent: <span class="spend-amount">${amount}</span>${docs}</span>`;
     })
     .join("");
 }
