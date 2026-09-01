@@ -334,4 +334,12 @@ if __name__ == "__main__":
     # bringing the reloader's process-duplication risk along with it.
     app.jinja_env.auto_reload = True
     app.config["TEMPLATES_AUTO_RELOAD"] = True
-    app.run(host="127.0.0.1", port=5000, debug=False)
+    # threaded=True: without it, Werkzeug's dev server handles one HTTP
+    # request at a time. Stage 1 reads a PDF synchronously inside
+    # /api/upload -- a 200-page document takes tens of seconds -- and
+    # without this, every other tab's status polling would sit queued
+    # behind that single request the whole time, multiple tabs or not.
+    # Safe to turn on: db.py's WAL mode and write lock, and the job
+    # runner's own background threads, were already built for concurrent
+    # access, not single-threaded request handling.
+    app.run(host="127.0.0.1", port=5000, debug=False, threaded=True)
