@@ -127,6 +127,14 @@ function restoreAllProviders() {
     const p = providers.find((x) => x.key === opt.value);
     opt.disabled = !p || !p.ready;
   });
+  // Without this, the Model list can be left showing whatever it was set to
+  // the last time the provider changed -- e.g. Claude's models still listed
+  // (and still selected) after switching the LLM dropdown back to Gemini,
+  // which is exactly the mismatch that let a document get submitted with
+  // "Gemini" as the provider and a Claude model id. Always re-sync Model to
+  // whatever Provider currently says, the same way restrictToLocalProviders()
+  // already does.
+  populateModels();
 }
 
 // --------------------------------------------------------------------------
@@ -136,6 +144,19 @@ function restoreAllProviders() {
 function wireUploadForm() {
   document.getElementById("upload-form").addEventListener("submit", (e) => {
     e.preventDefault();
+
+    // Belt-and-braces check, independent of the restoreAllProviders() fix
+    // above: if the Model dropdown is somehow still showing a model that
+    // does not belong to the currently selected LLM -- from a code path this
+    // fix did not anticipate -- correct it here rather than submit a
+    // mismatched pair the server would have to reject.
+    const providerKey = document.getElementById("provider").value;
+    const provider = providers.find((p) => p.key === providerKey);
+    const modelSelect = document.getElementById("model");
+    if (provider && !provider.models.some((m) => m.id === modelSelect.value)) {
+      populateModels();
+    }
+
     const form = e.target;
     const fd = new FormData(form);
     const btn = document.getElementById("upload-btn");

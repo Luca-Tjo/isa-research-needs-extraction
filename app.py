@@ -112,11 +112,29 @@ def api_upload():
 
     doc_id = db.normalise_doc_id(request.form.get("doc_id", "").strip())
     provider_key = request.form.get("provider", config.DEFAULT_PROVIDER)
-    model_id = request.form.get("model") or config.PROVIDERS[provider_key]["default_model"]
     user_context = request.form.get("context", "").strip()
 
+    # Checked before touching config.PROVIDERS[provider_key] anywhere else in
+    # this function — that lookup itself raises on an unknown key, which
+    # previously meant this exact check ran one line too late to catch it.
     if provider_key not in config.PROVIDERS:
         return jsonify({"error": f"Unknown provider: {provider_key}"}), 400
+
+    model_id = request.form.get("model") or config.PROVIDERS[provider_key]["default_model"]
+    if model_id not in config.PROVIDERS[provider_key]["models"]:
+        # The one error a provider/model mismatch in the interface should
+        # produce — not a raw 500. Found from a real case: the Model dropdown
+        # was left showing an earlier provider's model after switching the
+        # LLM dropdown back, and this is what a document submitted with that
+        # stale pairing used to hit instead.
+        return jsonify(
+            {
+                "error": (
+                    f"'{model_id}' is not a model {config.PROVIDERS[provider_key]['label']} offers. "
+                    "Reselect the model and try again."
+                )
+            }
+        ), 400
 
     document = db.get_document(doc_id)
     confidential = bool(document and document.get("confidential"))
