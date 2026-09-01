@@ -1,0 +1,133 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>ISA Research Needs Extraction Tool</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='vendor/tabulator.min.css') }}">
+  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+</head>
+<body>
+
+  <header class="topbar">
+    <h1>ISA Research Needs Extraction Tool</h1>
+
+    <form id="upload-form" class="upload-form">
+      <div class="field">
+        <label for="doc-id">Source Document ID</label>
+        <input type="text" id="doc-id" name="doc_id" placeholder="e.g. 0007" autocomplete="off" required>
+        <span id="doc-lookup-status" class="hint"></span>
+      </div>
+
+      <div class="field doc-meta" id="doc-meta" hidden>
+        <div><strong>Title:</strong> <span id="doc-title"></span></div>
+        <div><strong>Type:</strong> <span id="doc-type"></span> &middot;
+             <strong>Internal/External:</strong> <span id="doc-int-ext"></span> &middot;
+             <strong>Date:</strong> <span id="doc-date"></span></div>
+        <div id="doc-confidential-note" class="confidential-note" hidden>
+          &#128274; Confidential — locked to a local provider.
+        </div>
+        <div id="doc-existing-note" class="existing-note" hidden></div>
+      </div>
+
+      <div class="field">
+        <label for="provider">LLM</label>
+        <select id="provider" name="provider"></select>
+      </div>
+
+      <div class="field">
+        <label for="model">Model</label>
+        <select id="model" name="model"></select>
+      </div>
+
+      <div class="field wide">
+        <label for="context">Context for this document (optional)</label>
+        <textarea id="context" name="context" rows="2"
+          placeholder="Anything specific to this document the AI should know before reading it."></textarea>
+      </div>
+
+      <div class="field">
+        <label for="pdf-file">PDF</label>
+        <input type="file" id="pdf-file" name="pdf" accept="application/pdf" required>
+      </div>
+
+      <div class="field">
+        <button type="submit" id="upload-btn">Read &amp; estimate cost</button>
+      </div>
+    </form>
+
+    <div id="status-bar" class="status-bar"></div>
+  </header>
+
+  <!-- Cost confirmation dialog -->
+  <dialog id="confirm-dialog">
+    <form method="dialog" id="confirm-form">
+      <h2>Ready to process</h2>
+      <p id="confirm-summary"></p>
+      <p id="confirm-cost" class="confirm-cost"></p>
+      <p id="confirm-note" class="hint"></p>
+      <div class="dialog-actions">
+        <button type="button" id="confirm-cancel">Cancel</button>
+        <button type="submit" id="confirm-go" class="primary">Start processing</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- Replace-or-add dialog, shown when a document already has rows -->
+  <dialog id="replace-dialog">
+    <h2>This document already has rows</h2>
+    <p id="replace-summary"></p>
+    <div class="dialog-actions">
+      <button type="button" id="replace-cancel">Cancel upload</button>
+      <button type="button" id="replace-add">Add alongside existing rows</button>
+      <button type="button" id="replace-replace" class="primary">Replace existing rows</button>
+    </div>
+  </dialog>
+
+  <nav class="tabs">
+    <button class="tab active" data-table="research_needs">Research Needs</button>
+    <button class="tab" data-table="addressing_research_needs">Addressing Research Needs</button>
+    <button class="tab" data-table="other_info">Other Info</button>
+  </nav>
+
+  <div class="filter-bar">
+    <div class="filter-field">
+      <label for="filter-doc">Source Document</label>
+      <select id="filter-doc"><option value="">All</option></select>
+    </div>
+    <div class="filter-field">
+      <label for="filter-priority">MSR Strategic Priority</label>
+      <select id="filter-priority"><option value="">All</option></select>
+    </div>
+    <div class="filter-field">
+      <label for="filter-subcategory">Subcategory</label>
+      <select id="filter-subcategory"><option value="">All</option></select>
+    </div>
+    <div class="filter-field">
+      <label for="filter-specific-need">Specific Research Need</label>
+      <select id="filter-specific-need"><option value="">All</option></select>
+    </div>
+    <div class="filter-field">
+      <label for="filter-geo">Geographic Area</label>
+      <select id="filter-geo"><option value="">All</option></select>
+    </div>
+    <div class="filter-field">
+      <label for="filter-gap-type">Gap Type</label>
+      <select id="filter-gap-type"><option value="">All</option></select>
+    </div>
+    <button id="clear-filters">Clear Filters</button>
+    <span id="row-count" class="row-count"></span>
+  </div>
+
+  <main>
+    <div id="grid"></div>
+  </main>
+
+  <footer class="hint copy-hint">
+    Drag to select a range of cells, then Ctrl+C to copy — pastes as tab-separated rows into Excel.
+  </footer>
+
+  <script src="{{ url_for('static', filename='vendor/tabulator.min.js') }}"></script>
+  <script src="{{ url_for('static', filename='grid.js') }}"></script>
+  <script src="{{ url_for('static', filename='app.js') }}"></script>
+</body>
+</html>

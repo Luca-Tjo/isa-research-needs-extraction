@@ -1,0 +1,318 @@
+/*
+ * Everything except the table itself: populating the provider dropdown,
+ * looking up a document as its ID is typed, the upload -> cost estimate ->
+ * confirm flow, and polling the two-lane status bar while a job runs.
+ */
+
+let providers = [];
+let stagedUpload = null; // {run_id, doc_id, confidential} while waiting on the confirm dialog
+
+document.addEventListener("DOMContentLoaded", () => {
+  initGrid();
+  loadProviders();
+  wireUploadForm();
+  wireTabs();
+  wireFilters();
+  pollRuns();
+  setInterval(pollRuns, 3000);
+});
+
+// --------------------------------------------------------------------------
+// Providers
+// --------------------------------------------------------------------------
+
+function loadProviders() {
+  fetch("/api/providers")
+    .then((r) => r.json())
+    .then((list) => {
+      providers = list;
+      const select = document.getElementById("provider");
+      select.innerHTML = list
+        .map((p) => {
+          const note = p.ready ? "" : " — not ready";
+          return `<option value="${p.key}" ${p.ready ? "" : "disabled"}>${p.label}${note}</option>`;
+        })
+        .join("");
+      const firstReady = list.find((p) => p.ready);
+      if (firstReady) select.value = firstReady.key;
+      populateModels();
+    });
+  document.getElementById("provider").addEventListener("change", populateModels);
+}
+
+function populateModels() {
+  const providerKey = document.getElementById("provider").value;
+  const provider = providers.find((p) => p.key === providerKey);
+  const select = document.getElementById("model");
+  if (!provider) {
+    select.innerHTML = "";
+    return;
+  }
+  select.innerHTML = provider.models
+    .map((m) => `<option value="${m.id}">${m.label}</option>`)
+    .join("");
+  select.value = provider.default_model;
+}
+
+// --------------------------------------------------------------------------
+// Document lookup — fills in the read-only metadata as the ID is typed
+// --------------------------------------------------------------------------
+
+let docLookupTimer = null;
+
+document.getElementById("doc-id").addEventListener("input", () => {
+  clearTimeout(docLookupTimer);
+  docLookupTimer = setTimeout(lookupDocument, 300);
+});
+
+function lookupDocument() {
+  const docId = document.getElementById("doc-id").value.trim();
+  const statusEl = document.getElementById("doc-lookup-status");
+  const metaEl = document.getElementById("doc-meta");
+  if (!docId) {
+    metaEl.hidden = true;
+    statusEl.textContent = "";
+    return;
+  }
+
+  fetch(`/api/documents/${encodeURIComponent(docId)}`)
+    .then((r) => r.json())
+    .then((data) => {
+      if (!data.found) {
+        metaEl.hidden = true;
+        statusEl.textContent = "Not in the document log — check the ID, or add it to the log first.";
+        return;
+      }
+      statusEl.textContent = "";
+      metaEl.hidden = false;
+      document.getElementById("doc-title").textContent = data.full_title || "(no title on file)";
+      document.getElementById("doc-type").textContent = data.doc_type || "—";
+      document.getElementById("doc-int-ext").textContent = data.internal_external || "—";
+      document.getElementById("doc-date").textContent = data.date_published || "—";
+
+      const confNote = document.getElementById("doc-confidential-note");
+      confNote.hidden = !data.confidential;
+      if (data.confidential) restrictToLocalProviders();
+      else restoreAllProviders();
+
+      const existingNote = document.getElementById("doc-existing-note");
+      const totalExisting = Object.values(data.existing_rows || {}).reduce((a, b) => a + b, 0);
+      if (totalExisting > 0) {
+        existingNote.hidden = false;
+        existingNote.textContent = `This document already has ${totalExisting} row(s) — you will be asked what to do after the cost estimate.`;
+      } else {
+        existingNote.hidden = true;
+      }
+    });
+}
+
+function restrictToLocalProviders() {
+  document.querySelectorAll("#provider option").forEach((opt) => {
+    const p = providers.find((x) => x.key === opt.value);
+    opt.disabled = !p || !p.local;
+  });
+  const select = document.getElementById("provider");
+  const current = providers.find((p) => p.key === select.value);
+  if (!current || !current.local) {
+    const firstLocal = providers.find((p) => p.local && p.ready);
+    if (firstLocal) select.value = firstLocal.key;
+  }
+  populateModels();
+}
+
+function restoreAllProviders() {
+  document.querySelectorAll("#provider option").forEach((opt) => {
+    const p = providers.find((x) => x.key === opt.value);
+    opt.disabled = !p || !p.ready;
+  });
+}
+
+// --------------------------------------------------------------------------
+// Upload -> cost estimate -> confirm
+// --------------------------------------------------------------------------
+
+function wireUploadForm() {
+  document.getElementById("upload-form").addEventListener("submit", (e) => {
+    e.preventDefault();
+    const form = e.target;
+    const fd = new FormData(form);
+    const btn = document.getElementById("upload-btn");
+    btn.disabled = true;
+    btn.textContent = "Reading…";
+
+    fetch("/api/upload", { method: "POST", body: fd })
+      .then(async (r) => {
+        const data = await r.json();
+        if (!r.ok) throw new Error(data.error || "Upload failed.");
+        return data;
+      })
+      .then((data) => {
+        stagedUpload = data;
+        showConfirmDialog(data);
+      })
+      .catch((err) => {
+        alert(err.message);
+      })
+      .finally(() => {
+        btn.disabled = false;
+        btn.textContent = "Read & estimate cost";
+      });
+  });
+
+  document.getElementById("confirm-cancel").addEventListener("click", () => {
+    if (stagedUpload) fetch(`/api/cancel/${stagedUpload.run_id}`, { method: "POST" });
+    stagedUpload = null;
+    document.getElementById("confirm-dialog").close();
+  });
+
+  document.getElementById("confirm-form").addEventListener("submit", () => {
+    if (!stagedUpload) return;
+    const runId = stagedUpload.run_id;
+    const docId = stagedUpload.doc_id;
+    const existing = (stagedUpload.document && stagedUpload.document.existing_rows) || {};
+    const totalExisting = Object.values(existing).reduce((a, b) => a + b, 0);
+
+    if (totalExisting > 0) {
+      showReplaceDialog(docId, totalExisting, () => startRun(runId));
+    } else {
+      startRun(runId);
+    }
+    stagedUpload = null;
+  });
+}
+
+function showConfirmDialog(data) {
+  const summary = document.getElementById("confirm-summary");
+  const costEl = document.getElementById("confirm-cost");
+  const note = document.getElementById("confirm-note");
+
+  summary.textContent = `Document ${data.doc_id}: ${data.pages} pages, ${data.chunk_count} chunk(s) to send.`;
+  costEl.textContent = data.estimate.description;
+  costEl.className = "confirm-cost " + (data.estimate.is_free ? "free" : "paid");
+
+  const notes = [];
+  if (data.empty_pages > 0) notes.push(`${data.empty_pages} page(s) look blank or scanned.`);
+  if (data.shrink_note) notes.push(data.shrink_note);
+  if (data.confidential) notes.push("Confidential document — locked to a local provider.");
+  note.textContent = notes.join(" ");
+
+  document.getElementById("confirm-dialog").showModal();
+}
+
+function showReplaceDialog(docId, totalExisting, onProceed) {
+  document.getElementById("replace-summary").textContent =
+    `Document ${docId} already has ${totalExisting} row(s) from an earlier run.`;
+  const dialog = document.getElementById("replace-dialog");
+
+  const cleanup = () => {
+    dialog.close();
+    addBtn.removeEventListener("click", onAdd);
+    replaceBtn.removeEventListener("click", onReplace);
+    cancelBtn.removeEventListener("click", onCancel);
+  };
+  const addBtn = document.getElementById("replace-add");
+  const replaceBtn = document.getElementById("replace-replace");
+  const cancelBtn = document.getElementById("replace-cancel");
+
+  const onAdd = () => { cleanup(); onProceed(); };
+  const onReplace = () => {
+    fetch(`/api/replace/${docId}`, { method: "POST" }).then(() => { cleanup(); onProceed(); });
+  };
+  const onCancel = () => {
+    if (stagedUpload) fetch(`/api/cancel/${stagedUpload.run_id}`, { method: "POST" });
+    cleanup();
+  };
+
+  addBtn.addEventListener("click", onAdd);
+  replaceBtn.addEventListener("click", onReplace);
+  cancelBtn.addEventListener("click", onCancel);
+  dialog.showModal();
+}
+
+function startRun(runId) {
+  document.getElementById("confirm-dialog").close();
+  fetch(`/api/confirm/${runId}`, { method: "POST" })
+    .then((r) => r.json())
+    .then(() => {
+      document.getElementById("upload-form").reset();
+      document.getElementById("doc-meta").hidden = true;
+      pollRuns();
+    });
+}
+
+// --------------------------------------------------------------------------
+// Tabs and filters
+// --------------------------------------------------------------------------
+
+function wireTabs() {
+  document.querySelectorAll(".tab").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      document.querySelectorAll(".tab").forEach((b) => b.classList.remove("active"));
+      btn.classList.add("active");
+      switchTable(btn.dataset.table);
+    });
+  });
+}
+
+function wireFilters() {
+  document.getElementById("filter-doc").addEventListener("change", () => loadTable(currentTable));
+  ["filter-priority", "filter-subcategory", "filter-specific-need", "filter-geo", "filter-gap-type"].forEach((id) => {
+    document.getElementById(id).addEventListener("change", applyFilters);
+  });
+  document.getElementById("clear-filters").addEventListener("click", clearFilters);
+}
+
+// --------------------------------------------------------------------------
+// Two-lane status bar
+// --------------------------------------------------------------------------
+
+let previouslyActiveRunIds = new Set();
+
+function pollRuns() {
+  fetch("/api/runs")
+    .then((r) => r.json())
+    .then((data) => {
+      const nowActiveIds = new Set(data.active.map((r) => r.run_id));
+      // db.active_runs() excludes finished runs by design, so a run that
+      // just completed or failed simply drops out of this list rather than
+      // appearing in it with status "done" — the grid refresh has to watch
+      // for that disappearance, not for a status value that will never
+      // actually show up here.
+      const justFinished = [...previouslyActiveRunIds].some((id) => !nowActiveIds.has(id));
+      previouslyActiveRunIds = nowActiveIds;
+
+      renderStatusBar(data.active);
+      if (justFinished) loadTable(currentTable);
+    })
+    .catch(() => {});
+}
+
+function renderStatusBar(activeRuns) {
+  const bar = document.getElementById("status-bar");
+  if (!activeRuns || activeRuns.length === 0) {
+    bar.innerHTML = "";
+    bar.hidden = true;
+    return;
+  }
+  bar.hidden = false;
+
+  const byLane = { local: [], cloud: [] };
+  for (const run of activeRuns) {
+    (byLane[run.lane] || byLane.cloud).push(run);
+  }
+
+  bar.innerHTML = ["local", "cloud"]
+    .map((lane) => {
+      const runs = byLane[lane];
+      if (runs.length === 0) return "";
+      const label = lane === "local" ? "Local (Ollama)" : "Cloud";
+      const items = runs
+        .map((run) => {
+          const progress = run.chunks_total ? `chunk ${run.chunks_done}/${run.chunks_total}` : run.status;
+          return `<div class="run-item"><strong>${run.doc_id}</strong> — ${run.stage || run.status} (${progress})</div>`;
+        })
+        .join("");
+      return `<div class="lane"><h3>${label}</h3>${items}</div>`;
+    })
+    .join("");
+}
