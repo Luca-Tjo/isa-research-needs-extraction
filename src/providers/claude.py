@@ -35,8 +35,13 @@ class ClaudeProvider(Provider):
         if not api_key:
             raise AuthError("API key not found. Add your Claude key to the .env file.")
         self._client = anthropic.Anthropic(api_key=api_key)
+        self._workspace_id = os.getenv("ANTHROPIC_WORKSPACE_ID", "").strip() or None
 
     def _request(self, system: str, user: str, schema: dict, max_tokens: int) -> CompletionResult:
+        extra_headers = {}
+        if self._workspace_id:
+            extra_headers["anthropic-workspace-id"] = self._workspace_id
+
         try:
             response = self._client.messages.create(
                 model=self.model_id,
@@ -52,6 +57,7 @@ class ClaudeProvider(Provider):
                 output_config={
                     "format": {"type": "json_schema", "schema": schema},
                 },
+                extra_headers=extra_headers,
             )
         except anthropic.RateLimitError as exc:
             retry_after = None
@@ -67,6 +73,26 @@ class ClaudeProvider(Provider):
         except anthropic.PermissionDeniedError as exc:
             raise AuthError("This Claude API key does not have permission for this model.") from exc
         except anthropic.APIStatusError as exc:
+            if exc.status_code == 400 and "anthropic-workspace-id" in (exc.message or ""):
+                # A real, specific case, not a generic 400: this API key is
+                # "identity-linked" to more than one workspace, so Anthropic
+                # will not guess which one to act in. Told directly rather
+                # than left as raw API text — see docs/SETUP.md for where to
+                # find the workspace id (starts with wrkspc_) and which .env
+                # line it goes in.
+                raise AuthError(
+                    "This Claude API key needs a workspace ID. Add ANTHROPIC_WORKSPACE_ID to "
+                    ".env — see docs/SETUP.md for where to find it."
+                ) from exc
+            if exc.status_code >= 500:
+                # Anthropic's own infrastructure being briefly overloaded,
+                # not a problem with the request. Same reasoning as Gemini's
+                # equivalent branch: the rate-limit retry budget is the more
+                # patient of the two, and fits a transient 5xx better than
+                # the thin budget an actual client error gets.
+                raise RateLimited(
+                    f"Claude is temporarily unavailable ({exc.status_code})", retry_after=10.0
+                ) from exc
             # Log the body, not just the bare status code — a 400 with an
             # empty-looking message has hidden real problems before now.
             raise ProviderError(f"Claude returned {exc.status_code}: {exc.message}") from exc

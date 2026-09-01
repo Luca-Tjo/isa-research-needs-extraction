@@ -54,6 +54,15 @@ class GeminiProvider(Provider):
                 raise RateLimited("Gemini rate limit reached") from exc
             if code in (401, 403):
                 raise AuthError(f"Gemini rejected the API key: {exc}") from exc
+            if code in (500, 502, 503, 504):
+                # "This model is currently experiencing high demand" and
+                # similar — Google's own infrastructure being briefly
+                # overloaded, not a request problem. Routed through the
+                # rate-limit path deliberately: it is the more patient of the
+                # two retry budgets, which fits a transient server overload
+                # far better than the thin one-extra-try budget an actual
+                # request error gets.
+                raise RateLimited(f"Gemini is temporarily overloaded ({code})", retry_after=10.0) from exc
             raise ProviderError(f"Gemini returned {code}: {exc}") from exc
 
         text = response.text or ""

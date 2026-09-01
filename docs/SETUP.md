@@ -203,6 +203,27 @@ or just close the window.
 | "No readable text came out of this document" | Every page looks scanned and Tesseract isn't installed | Install Tesseract (Step 2) and try again |
 | A provider is greyed out in the dropdown | No key configured for it, or (for Ollama) it isn't running | Check `.env`, or check Ollama is running |
 | The page won't load at `localhost:5000` | The tool isn't running | Check the terminal window from Step 6 is still open and didn't show an error |
+| "This Claude API key needs a workspace ID" | Your key is linked to more than one Anthropic workspace, so it needs telling which one to use | See below |
+| A document finishes with far fewer rows than expected, or none at all, from Gemini or Claude | The provider's own servers were briefly overloaded — this is Google or Anthropic's side, not this tool | Just try the same document again; it is usually fine within a few minutes |
 
 If you hit something not covered here, copy the exact message from the
 status bar or the terminal and it can be looked into properly.
+
+### Fixing "This Claude API key needs a workspace ID"
+
+Some Anthropic accounts issue API keys tied to your personal identity rather
+than to one fixed workspace — if yours does, every Claude call fails with
+this message until it's told which workspace to act in.
+
+1. Go to **[console.anthropic.com](https://console.anthropic.com)** and open
+   your workspace settings.
+2. Find the workspace ID — it starts with `wrkspc_`.
+3. Open `.env` and add:
+   ```
+   ANTHROPIC_WORKSPACE_ID=wrkspc_your_id_here
+   ```
+4. Save, then restart the tool (Ctrl+C in the terminal, then
+   `.venv\Scripts\python.exe app.py` again).
+
+If your key only ever belonged to one workspace, you likely won't see this
+error at all — leave the line blank until you do.
