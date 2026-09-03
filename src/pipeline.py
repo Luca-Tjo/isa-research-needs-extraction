@@ -207,6 +207,7 @@ def process_run(run_id: str) -> None:
         return
 
     db.update_run(run_id, passages_found=extraction_summary["passages_found"])
+    record_usage(extraction_summary.get("other_info_usage"))
 
     # --- Stage 3: classify against the framework -----------------------------
     db.update_run(run_id, status="classifying", stage="Coding against the framework")
@@ -303,6 +304,9 @@ def _completion_message(page_summary: dict, extraction_summary: dict, classifica
         f"{classification_totals.get('research_needs', 0)} research needs, "
         f"{classification_totals.get('addressing_research_needs', 0)} addressing rows"
     )
+    # Always exactly 0 or 1 now — Other Info is one synthesized row per
+    # document, not one row per flagged passage — so this says so rather
+    # than the count, which would misleadingly read "1 other info rows".
     if extraction_summary["other_info_written"]:
-        parts.append(f"{extraction_summary['other_info_written']} other info rows")
+        parts.append("document summary written")
     return "; ".join(parts)

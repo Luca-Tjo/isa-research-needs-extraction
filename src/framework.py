@@ -320,7 +320,17 @@ Geographic Area vs Scale. Geographic Area is the coarse controlled value from th
 fixed list. Scale is the finest location the text actually supports, written
 freely — "APEIs in the CCZ", "western and central CCZ", "contract areas adjacent
 to APEIs 1, 4 and 7". Use Regional or Global for Scale only where the text
-supports nothing narrower. Always write APEIs, never AEPIs.\
+supports nothing narrower. Always write APEIs, never AEPIs.
+
+Thresholds. A threshold is usually a detail belonging to some other topic, not a
+topic of its own. Where the text mentions a threshold in service of a
+substantive point, code that substantive point and add a Notes line flagging the
+detail — "Thresholds are needed for evaluating and controlling the impacts of
+mining activities" is P4, Cumulative impacts, noted "Threshold on impact of
+mining activities". Only use Environmental thresholds and limits itself when
+establishing thresholds IS the passage's whole subject — "(q) Development of
+thresholds. The following thresholds, together with their indicators..." is P8,
+Environmental thresholds and limits, with no further topic to reassign it to.\
 """
 
 

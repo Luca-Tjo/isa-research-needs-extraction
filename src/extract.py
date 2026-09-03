@@ -18,7 +18,7 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 import config
 from src import db, dedupe, framework, prompts, validate
 from src.chunker import Chunk
-from src.providers.base import Provider
+from src.providers.base import Provider, ProviderError
 
 log = logging.getLogger(__name__)
 
@@ -120,40 +120,79 @@ def dedupe_run(run_id: str) -> int:
     return len(to_delete)
 
 
-def finalise_other_info(run_id: str) -> int:
-    """
-    Write Other Info passages straight to their table.
+NO_OTHER_INFO_FLAGGED = (
+    "Nothing was flagged as reference material or notable content while reading this document."
+)
 
-    These need no framework coding, so they skip stage 3 entirely rather than
-    being sent for classification and coming back blank. Marked classified all
-    the same, so db.passages_to_classify never has to filter them out itself.
+
+def finalise_other_info(provider: Provider, run_id: str, document: dict, max_tokens: int) -> tuple[int, object]:
+    """
+    Write this document's one Other Info row — a synthesis, not a transcript.
+
+    Passages flagged during stage 2 as worth keeping but not a research need
+    skip framework coding (they have nothing to code), same as before. What
+    changed is what happens to them: rather than each becoming its own row,
+    every flagged passage for this document across every run is handed to one
+    small model call that writes a few sentences on what actually matters —
+    a notable table's existence, an adopted definition, context for the
+    evidence base. A scattering of loose paragraphs is not what a researcher
+    wants to find months later; a synthesis is.
+
+    Every flagged passage across the DOCUMENT is used, not just this run's —
+    an "add alongside" re-run should not silently drop the first run's
+    material from the summary just because a second run happened to be the
+    one that finalised it.
+
+    Returns (1, usage) when a real synthesis call was made, or (1, None) for
+    the cheap default written when nothing was flagged at all — no call
+    needed to say there was nothing to say. Marked classified all the same,
+    so db.passages_to_classify never has to filter them out itself.
     """
     run = db.get_run(run_id) or {}
-    passages = [
+    all_passages = [
         p
-        for p in db.passages_for_run(run_id)
-        if p["table_target"] == framework.TABLE_OTHER_INFO and not p["classified"]
+        for p in db.passages_for_document(document["doc_id"])
+        if p["table_target"] == framework.TABLE_OTHER_INFO
     ]
-    if not passages:
-        return 0
+    this_run_ids = [p["passage_id"] for p in all_passages if p["run_id"] == run_id and not p["classified"]]
 
-    records = [
-        {
-            "passage_id": p["passage_id"],
-            "run_id": run_id,
-            "passage": p["verbatim"],
-            "doc_id": p["doc_id"],
-            "page": p["page"],
-            "reason": p["need_statement"],
-            "provider": run.get("provider", ""),
-            "model": run.get("model", ""),
-            "verbatim_verified": p["verbatim_verified"],
-        }
-        for p in passages
-    ]
-    db.insert_other_info(records)
-    db.mark_classified([p["passage_id"] for p in passages])
-    return len(records)
+    if not all_passages:
+        db.upsert_other_info(document["doc_id"], run_id, NO_OTHER_INFO_FLAGGED, run.get("provider", ""), run.get("model", ""))
+        if this_run_ids:
+            db.mark_classified(this_run_ids)
+        return 1, None
+
+    prompt = prompts.build_other_info_synthesis_prompt(document, all_passages)
+    try:
+        result = provider.complete(
+            system=prompts.OTHER_INFO_SYNTHESIS_SYSTEM,
+            user=prompt,
+            schema=prompts.OTHER_INFO_SYNTHESIS_SCHEMA,
+            max_tokens=max_tokens,
+        )
+    except ProviderError as exc:
+        # Not allowed to fail the run over this. By the time this call
+        # happens every real passage and, soon, every coded row is stage
+        # 2's actual output — the document summary is a convenience on top
+        # of it, and letting an error here propagate out of run_extraction
+        # would trip pipeline.py's own ProviderError handler and mark the
+        # WHOLE run failed before stage 3 (classification) ever runs,
+        # losing everything for what is, relatively, a small thing to say.
+        log.warning("Other Info synthesis failed for %s: %s", document["doc_id"], exc)
+        db.upsert_other_info(
+            document["doc_id"], run_id,
+            f"Could not summarise this document: {exc}",
+            run.get("provider", ""), run.get("model", ""),
+        )
+        if this_run_ids:
+            db.mark_classified(this_run_ids)
+        return 1, None
+
+    summary = (result.parsed.get("summary") or "").strip() if isinstance(result.parsed, dict) else ""
+    db.upsert_other_info(document["doc_id"], run_id, summary or NO_OTHER_INFO_FLAGGED, run.get("provider", ""), run.get("model", ""))
+    if this_run_ids:
+        db.mark_classified(this_run_ids)
+    return 1, result
 
 
 def run_extraction(
@@ -241,13 +280,14 @@ def run_extraction(
                 handle_result(chunk, records, result)
 
     removed = dedupe_run(run_id)
-    other_info_written = finalise_other_info(run_id)
+    other_info_written, other_info_usage = finalise_other_info(provider, run_id, document, max_tokens)
 
     return {
         "passages_found": total_found - removed,
         "duplicates_removed": removed,
         "unverified_quotes": total_unverified,
         "other_info_written": other_info_written,
+        "other_info_usage": other_info_usage,
         "failed_chunks": sorted(failed_chunks),
         "truncated_chunks": sorted(truncated_chunks),
         "chunks_total": len(chunks),

@@ -1,0 +1,312 @@
+"""
+Offline tests for table extraction and the coding-prompt changes it and
+Luca's row-by-row feedback on document 0032 led to. No network, no API key,
+no cost.
+
+The table-scrambling case is the one that matters most here. A real ISA
+summary table -- "Bathymetry, geology and regional-scale mapping" next to
+its own proposed action -- came out as "Bathymetry, Collate data and
+information from geology and different sources..." with two columns
+interleaved word by word. Traced to a document whose table has no ruling
+between its data rows at all: only its header row is bracketed by a rule,
+and even that rule is drawn as one short filled rectangle per column rather
+than one continuous line. Neither of pdfplumber's own table strategies
+finds a table like that -- confirmed directly against the real file before
+this was written, not assumed.
+
+Building a synthetic PDF with real ruling lines is done by hand rather than
+with reportlab (not a project dependency, and not worth adding just for
+this): PDF is a plain text-based format, and a minimal valid file with a
+content stream, one page, and its own xref table is not much code.
+
+Run with:  python tests/test_tables.py
+"""
+
+import os
+import sys
+import tempfile
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
+import pdfplumber  # noqa: E402
+
+from src import framework, pdf_extract  # noqa: E402
+from src import prompts  # noqa: E402
+
+
+# --------------------------------------------------------------------------
+# A minimal, real PDF with an actual ruled table -- hand-assembled so no new
+# dependency is needed just to generate a test fixture.
+# --------------------------------------------------------------------------
+
+def _make_ruled_table_pdf(path: Path) -> None:
+    content = b"""
+BT /F1 11 Tf 50 760 Td (Ordinary paragraph text above the table, ) Tj
+0 -14 Td (which should extract as plain prose exactly as before.) Tj
+ET
+q 1 w
+50 700 m 500 700 l S
+50 670 m 500 670 l S
+50 640 m 500 640 l S
+50 700 m 50 640 l S
+275 700 m 275 640 l S
+500 700 m 500 640 l S
+Q
+BT /F1 10 Tf
+60 683 Td (Knowledge gap) Tj
+215 0 Td (Proposed action) Tj
+-215 -30 Td (Bathymetry mapping of the ridge) Tj
+215 0 Td (Collate multibeam data from contractors) Tj
+ET
+BT /F1 11 Tf 50 600 Td (Ordinary paragraph text below the table.) Tj ET
+"""
+    objs = []
+    objs.append((1, b"<< /Type /Catalog /Pages 2 0 R >>"))
+    objs.append((2, b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>"))
+    objs.append((3, b"<< /Type /Page /Parent 2 0 R /Resources << /Font << /F1 4 0 R >> >> "
+                     b"/MediaBox [0 0 612 792] /Contents 5 0 R >>"))
+    objs.append((4, b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>"))
+    objs.append((5, b"<< /Length " + str(len(content)).encode() + b" >>\nstream\n" + content + b"\nendstream"))
+
+    out = bytearray(b"%PDF-1.4\n")
+    offsets = {}
+    for num, body in objs:
+        offsets[num] = len(out)
+        out += f"{num} 0 obj\n".encode() + body + b"\nendobj\n"
+
+    xref_start = len(out)
+    n = len(objs) + 1
+    out += f"xref\n0 {n}\n".encode() + b"0000000000 65535 f \n"
+    for num in range(1, n):
+        out += f"{offsets[num]:010d} 00000 n \n".encode()
+    out += f"trailer\n<< /Size {n} /Root 1 0 R >>\nstartxref\n{xref_start}\n%%EOF".encode()
+
+    path.write_bytes(bytes(out))
+
+
+def _make_unruled_table_pdf(path: Path) -> None:
+    """
+    A table with NO vertical dividers at all, and a header rule broken into
+    one segment per column -- the exact structure that defeated pdfplumber's
+    own table finder on the real document this fix was traced to.
+    """
+    # Each rule is drawn as one filled rectangle PER COLUMN (re/f), with a
+    # real gap between them at every column boundary -- not as continuous
+    # stroked lines. That is the exact real-document detail this test
+    # exists to reproduce: pdfplumber classifies filled rects and stroked
+    # lines as different object types (page.rects vs page.lines), and only
+    # the rect form is what the real table this was traced to actually
+    # uses.
+    content = b"""
+50 700 150 0.8 re f
+220 700 180 0.8 re f
+420 700 80 0.8 re f
+BT /F1 10 Tf
+60 685 Td (Knowledge gaps) Tj
+160 0 Td (Actions needed) Tj
+170 0 Td (Lead organ) Tj
+ET
+50 670 150 0.8 re f
+220 670 180 0.8 re f
+420 670 80 0.8 re f
+BT /F1 10 Tf
+60 650 Td (Bathymetry mapping) Tj
+160 0 Td (Collate multibeam surveys) Tj
+170 0 Td (Secretariat) Tj
+ET
+"""
+    objs = [
+        (1, b"<< /Type /Catalog /Pages 2 0 R >>"),
+        (2, b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>"),
+        (3, b"<< /Type /Page /Parent 2 0 R /Resources << /Font << /F1 4 0 R >> >> "
+            b"/MediaBox [0 0 612 792] /Contents 5 0 R >>"),
+        (4, b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>"),
+        (5, b"<< /Length " + str(len(content)).encode() + b" >>\nstream\n" + content + b"\nendstream"),
+    ]
+    out = bytearray(b"%PDF-1.4\n")
+    offsets = {}
+    for num, body in objs:
+        offsets[num] = len(out)
+        out += f"{num} 0 obj\n".encode() + body + b"\nendobj\n"
+    xref_start = len(out)
+    n = len(objs) + 1
+    out += f"xref\n0 {n}\n".encode() + b"0000000000 65535 f \n"
+    for num in range(1, n):
+        out += f"{offsets[num]:010d} 00000 n \n".encode()
+    out += f"trailer\n<< /Size {n} /Root 1 0 R >>\nstartxref\n{xref_start}\n%%EOF".encode()
+    path.write_bytes(bytes(out))
+
+
+_TMPDIR = Path(tempfile.mkdtemp(prefix="isa-test-tables-"))
+
+
+def test_a_ruled_table_is_read_as_columns_not_scrambled():
+    pdf_path = _TMPDIR / "ruled.pdf"
+    _make_ruled_table_pdf(pdf_path)
+    with pdfplumber.open(str(pdf_path)) as pdf:
+        text = pdf_extract.extract_page_text(pdf.pages[0])
+
+    assert "Knowledge gap | Proposed action" in text
+    assert "Bathymetry mapping of the ridge | Collate multibeam data from contractors" in text
+    assert "Ordinary paragraph text above the table" in text
+    assert "Ordinary paragraph text below the table" in text
+
+    prose_only = text.split("[TABLE DETECTED]")[0]
+    assert "Knowledge gap" not in prose_only, "table content leaked into the surrounding prose"
+    assert "Bathymetry" not in prose_only, "table content leaked into the surrounding prose"
+
+
+def test_a_table_with_no_vertical_dividers_still_separates_columns():
+    """
+    The case that actually motivated this: no vertical rules anywhere, and
+    the header's own horizontal rule is broken into per-column segments
+    rather than drawn as one line. pdfplumber's find_tables() cannot see
+    this structure at all -- confirmed directly, this fix does not depend
+    on that call succeeding.
+    """
+    pdf_path = _TMPDIR / "unruled.pdf"
+    _make_unruled_table_pdf(pdf_path)
+    with pdfplumber.open(str(pdf_path)) as pdf:
+        page = pdf.pages[0]
+        assert not pdf_extract._find_real_tables(page), (
+            "this fixture should NOT be findable via pdfplumber's own ruled-table path -- "
+            "if it is, the fixture no longer represents the case this test exists for"
+        )
+        text = pdf_extract.extract_page_text(page)
+
+    assert "Bathymetry mapping | Collate multibeam surveys | Secretariat" in text, text
+
+
+def test_an_ordinary_single_column_page_is_unaffected():
+    """No table structure anywhere -- must fall straight through to plain prose."""
+    pdf_path = _TMPDIR / "plain.pdf"
+    content = b"BT /F1 11 Tf 50 700 Td (Just an ordinary paragraph of text.) Tj ET"
+    objs = [
+        (1, b"<< /Type /Catalog /Pages 2 0 R >>"),
+        (2, b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>"),
+        (3, b"<< /Type /Page /Parent 2 0 R /Resources << /Font << /F1 4 0 R >> >> "
+            b"/MediaBox [0 0 612 792] /Contents 5 0 R >>"),
+        (4, b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>"),
+        (5, b"<< /Length " + str(len(content)).encode() + b" >>\nstream\n" + content + b"\nendstream"),
+    ]
+    out = bytearray(b"%PDF-1.4\n")
+    offsets = {}
+    for num, body in objs:
+        offsets[num] = len(out)
+        out += f"{num} 0 obj\n".encode() + body + b"\nendobj\n"
+    xref_start = len(out)
+    n = len(objs) + 1
+    out += f"xref\n0 {n}\n".encode() + b"0000000000 65535 f \n"
+    for num in range(1, n):
+        out += f"{offsets[num]:010d} 00000 n \n".encode()
+    out += f"trailer\n<< /Size {n} /Root 1 0 R >>\nstartxref\n{xref_start}\n%%EOF".encode()
+    pdf_path.write_bytes(bytes(out))
+
+    with pdfplumber.open(str(pdf_path)) as pdf:
+        page = pdf.pages[0]
+        assert pdf_extract._find_real_tables(page) == []
+        assert pdf_extract._find_table_region(page) is None
+        text = pdf_extract.extract_page_text(page)
+    assert "Just an ordinary paragraph of text." in text
+
+
+def test_within_any_bbox_uses_the_objects_centre():
+    obj_inside = {"top": 10, "bottom": 20, "x0": 10, "x1": 20}
+    obj_outside = {"top": 100, "bottom": 110, "x0": 100, "x1": 110}
+    boxes = [(0, 0, 30, 30)]
+    assert pdf_extract._within_any_bbox(obj_inside, boxes) is True
+    assert pdf_extract._within_any_bbox(obj_outside, boxes) is False
+
+
+def test_a_degenerate_ruled_box_is_not_mistaken_for_a_table():
+    """A single-row or single-column ruled region is a callout, not a table."""
+
+    class FakeTable:
+        def __init__(self, rows):
+            self._rows = rows
+
+        def extract(self):
+            return self._rows
+
+    class FakePage:
+        def find_tables(self, table_settings=None):
+            return [
+                FakeTable([["one row only"]]),
+                FakeTable([["a"], ["b"], ["c"]]),  # one column, several rows
+                FakeTable([["", ""], ["", ""]]),  # a grid of nothing
+                FakeTable([["real", "table"], ["with", "content"]]),
+            ]
+
+    real = pdf_extract._find_real_tables(FakePage())
+    assert len(real) == 1
+    assert real[0].extract() == [["real", "table"], ["with", "content"]]
+
+
+# --------------------------------------------------------------------------
+# The framework and prompt changes from Luca's row-by-row feedback
+# --------------------------------------------------------------------------
+
+def test_thresholds_boundary_rule_keeps_the_real_subcategory_available():
+    """
+    Retiring "code everything mentioning a threshold as Thresholds" must not
+    mean retiring the label itself -- a passage genuinely about establishing
+    thresholds (Gap 28 in the feedback) still needs somewhere to go.
+    """
+    assert "Environmental thresholds and limits" in framework.all_subcategories(8)
+    assert "threshold" in framework.BOUNDARY_RULES.lower()
+    # The worked distinction from the feedback: a passing mention is
+    # reassigned to its real topic; the passage's own true subject is not.
+    assert "Cumulative impacts" in framework.BOUNDARY_RULES
+
+
+def test_classification_prompt_tells_the_model_which_table_a_passage_targets():
+    """
+    Needed for the "name the responsible body" rule to only apply where it
+    makes sense -- an Addressing Research Needs passage, not a bare need.
+    """
+    passages = [
+        {"passage_id": 1, "table_target": framework.TABLE_RESEARCH_NEEDS, "verbatim": "a need"},
+        {"passage_id": 2, "table_target": framework.TABLE_ADDRESSING, "verbatim": "an action"},
+    ]
+    text = prompts.build_classification_prompt(passages)
+    assert "This passage is: a research need" in text
+    assert "This passage is: addressing a research need" in text
+
+
+def test_other_info_synthesis_prompt_includes_the_document_and_its_passages():
+    document = {"full_title": "Test REMP Document", "doc_type": "REMP Document"}
+    passages = [
+        {"verbatim": "A definition worth keeping.", "need_statement": "An adopted criterion."},
+    ]
+    prompt = prompts.build_other_info_synthesis_prompt(document, passages)
+    assert "Test REMP Document" in prompt
+    assert "A definition worth keeping." in prompt
+    assert "1 passage(s)" in prompt
+
+
+def test_null_priority_instruction_covers_low_confidence_not_only_no_fit():
+    system = prompts.build_classification_system([])
+    assert "not genuinely confident" in system or "not confident" in system
+
+
+# --------------------------------------------------------------------------
+
+def main() -> int:
+    tests = [v for k, v in sorted(globals().items()) if k.startswith("test_") and callable(v)]
+    failures = []
+    for test in tests:
+        try:
+            test()
+        except Exception as exc:
+            failures.append((test.__name__, exc))
+            print("FAIL  %s\n        %s: %s" % (test.__name__, type(exc).__name__, exc))
+        else:
+            print("ok    %s" % test.__name__)
+
+    print("\n%d passed, %d failed" % (len(tests) - len(failures), len(failures)))
+    return 1 if failures else 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

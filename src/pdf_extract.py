@@ -184,31 +184,233 @@ def _words_to_text(words: list[dict]) -> str:
     return "\n".join(lines)
 
 
-def extract_page_text(page) -> str:
+def _find_real_tables(page) -> list:
     """
-    Extract one page's text, splitting genuine two-column layouts first.
+    Real, ruled tables on this page — not ordinary text mistaken for one.
 
-    pdfplumber's own extract_text() reads roughly left-to-right across the
-    full page width, which is correct for ordinary text but corrupts a real
-    two-column layout: it interleaves whichever words from each column
-    happen to share a vertical position, word by word, producing two
-    unrelated sentences merged into gibberish.
+    Left at pdfplumber's default "lines" strategy on purpose: it only calls
+    something a table when actual ruling lines are present in the PDF, which
+    is exactly what a formal ISA summary table has and an ordinary paragraph
+    does not. The looser "text" strategy (alignment without ruling lines)
+    would catch unruled tables too, but risks mistaking two-column prose for
+    a grid — the same failure _find_column_gap exists to avoid, approached
+    from the opposite direction. A borderless table is a known remaining gap.
 
-    Each word is assigned whole to one column or the other by its centre
-    x-position, then each column's words are reassembled into text
-    separately. Geometric cropping was tried first and rejected: clipping
-    the page at an exact x-coordinate can slice straight through a
-    character whose glyph straddles the cut line, leaving a stray letter
-    stranded at the start of the other column's text.
+    A single ruled box around a callout or a figure is structurally
+    indistinguishable from a table until its contents are checked — rejected
+    here rather than left for the caller to discover mid-chunk.
     """
-    words = page.extract_words()
-    gap_center = _find_column_gap(words, page.width)
+    try:
+        candidates = page.find_tables()
+    except Exception:
+        return []
+
+    real = []
+    for table in candidates:
+        try:
+            rows = table.extract()
+        except Exception:
+            continue
+        if len(rows) < 2:
+            continue  # one row is a ruled box, not a table
+        if not any(len(row) >= 2 for row in rows):
+            continue  # one column is the same thing turned sideways
+        if not any(cell and str(cell).strip() for row in rows for cell in row):
+            continue  # a grid of empty cells — decorative, not data
+        real.append(table)
+    return real
+
+
+def _render_rows_as_text(rows: list[list[str]]) -> str:
+    """
+    Render a table's rows as plain text, one line per row.
+
+    Cells are joined with " | " rather than reassembled as prose. A table's
+    whole point is that each column is an independent value — a knowledge
+    gap, its priority, the proposed action, who is responsible for it — and
+    running them together as a sentence is exactly the scrambling this
+    exists to avoid. The separator is enough for the extraction prompt to
+    tell columns apart without needing the source PDF's own grid lines.
+    """
+    lines = []
+    for row in rows:
+        cells = [(cell or "").strip().replace("\n", " ") for cell in row]
+        if any(cells):
+            lines.append(" | ".join(cells))
+    return "[TABLE DETECTED]\n" + "\n".join(lines)
+
+
+def _render_table_text(table) -> str:
+    return _render_rows_as_text(table.extract())
+
+
+def _find_table_region(page, min_segments: int = 3) -> tuple[float, list[float]] | None:
+    """
+    Find a table's column layout from its header's segmented rule line, when
+    the table itself has no ruling pdfplumber's own table finder can use.
+
+    Traced to a real ISA document (the "summary of knowledge gaps" annex a
+    REMP document ends with) that produces exactly the scrambling this file
+    exists to fix: "Bathymetry, Collate data and information from geology
+    and different sources, including the regional-..." where two columns'
+    words interleave. That table has NO vertical divider lines anywhere and
+    NO ruling at all between its data rows — only its header row is
+    bracketed top and bottom by a horizontal rule, and even that rule is
+    drawn as one short filled rectangle PER COLUMN rather than one
+    continuous line, with a real gap at every column boundary. This is why
+    neither of pdfplumber's own table strategies finds it: "lines" has no
+    vertical rule and no ruling below the header to bound rows with; "text"
+    has nothing but word spacing to go on and was confirmed, directly
+    against this file, to instead mis-slice an unrelated single-column
+    banner elsewhere on the same page into spurious columns.
+
+    What the segmented rule DOES still reliably give us is the true column
+    x-ranges — the gaps between its segments are exactly where the document's
+    own renderer drew the column boundaries. This reads them directly rather
+    than re-inferring them from word positions, then reuses them for every
+    row below, on the working assumption that a table's columns do not move
+    partway down the page.
+
+    Returns (data_top, column_boundaries) for the first qualifying pair of
+    bands found — the header sits between them, and the data starts right
+    after the second — or None if no such structure is on this page.
+    `min_segments` of 3 rules out an ordinary two-segment underline (a title
+    rule broken only by, say, a page-number gutter) being mistaken for a
+    multi-column table header.
+    """
+    thin_wide = [r for r in page.rects if (r["bottom"] - r["top"]) < 2 and (r["x1"] - r["x0"]) > 5]
+    by_y: dict[float, list[dict]] = {}
+    for rect in thin_wide:
+        by_y.setdefault(round(rect["top"], 1), []).append(rect)
+
+    bands: list[tuple[float, list[float]]] = []
+    for y, segments in sorted(by_y.items()):
+        if len(segments) < min_segments:
+            continue
+        segments.sort(key=lambda r: r["x0"])
+        boundaries = [segments[0]["x0"]] + [s["x1"] for s in segments]
+        bands.append((y, boundaries))
+
+    if len(bands) < 2:
+        return None
+
+    (_, header_boundaries), (data_top, _) = bands[0], bands[1]
+    # The outer edges are widened to the page's own edges rather than left at
+    # the header's own first/last segment edge, so a data-row word that runs
+    # slightly wider than the header text above it — a long agency name, a
+    # wrapped line — still lands in the right column instead of being lost
+    # off the end of the known range.
+    boundaries = [0.0] + header_boundaries[1:-1] + [page.width]
+    return data_top, boundaries
+
+
+def _table_from_column_boundaries(page, data_top: float, boundaries: list[float]) -> list[list[str]]:
+    """
+    Bucket every word below a table's header into the header's own columns.
+
+    Rows here are visual lines, not logical table rows — a cell that wraps
+    across several lines produces several short table lines rather than one
+    merged one. That is a deliberate simplification, not an oversight: what
+    actually caused the scrambling this exists to fix was words from
+    DIFFERENT columns running together, and keeping each physical line's
+    columns correctly separated fixes exactly that. A model reading several
+    consecutive " | "-separated lines where the same columns keep being
+    non-empty reads them as one continuing row without difficulty — the
+    same way it already reads an ordinary wrapped paragraph as one thought
+    across several lines.
+    """
+    words = [w for w in page.extract_words() if w["top"] >= data_top]
+    rows: list[list[str]] = []
+    for row in _cluster_rows(words):
+        cells = ["" for _ in range(len(boundaries) - 1)]
+        for word in sorted(row, key=lambda w: w["x0"]):
+            x_mid = (word["x0"] + word["x1"]) / 2
+            column = len(cells) - 1  # falls back to the last column if nothing else matches
+            for i in range(len(boundaries) - 1):
+                if boundaries[i] <= x_mid < boundaries[i + 1]:
+                    column = i
+                    break
+            cells[column] = (cells[column] + " " + word["text"]).strip()
+        rows.append(cells)
+    return rows
+
+
+def _within_any_bbox(obj: dict, bboxes: list[tuple[float, float, float, float]]) -> bool:
+    """
+    True when an object's centre point falls inside any of the given boxes.
+
+    The standard pdfplumber recipe for excluding a region: a word or other
+    object is tested by its centre rather than any edge, since an edge can
+    sit exactly on a boundary while the object plainly belongs to one side
+    or the other.
+    """
+    v_mid = (obj["top"] + obj["bottom"]) / 2
+    h_mid = (obj["x0"] + obj["x1"]) / 2
+    for x0, top, x1, bottom in bboxes:
+        if x0 <= h_mid < x1 and top <= v_mid < bottom:
+            return True
+    return False
+
+
+def _extract_prose_text(source, page_width: float) -> str:
+    """
+    The column-aware text extraction, factored out so it can run either on a
+    whole page or on a page with its tables filtered out first.
+    """
+    words = source.extract_words()
+    gap_center = _find_column_gap(words, page_width)
     if gap_center is None:
-        return page.extract_text() or ""
+        return source.extract_text() or ""
 
     left_words = [w for w in words if (w["x0"] + w["x1"]) / 2 < gap_center]
     right_words = [w for w in words if (w["x0"] + w["x1"]) / 2 >= gap_center]
     return f"{_words_to_text(left_words)}\n{_words_to_text(right_words)}"
+
+
+def extract_page_text(page) -> str:
+    """
+    Extract one page's text, tables and genuine two-column layouts handled
+    separately from ordinary prose.
+
+    pdfplumber's own extract_text() reads roughly left-to-right across the
+    full page width, which is correct for ordinary text but corrupts two
+    structures it cannot tell apart from prose: a real two-column layout
+    (handled by _find_column_gap) and a table, where the same left-to-right
+    reading interleaves one row's columns together — "Bathymetry, geology
+    and regional-scale mapping" next to its own proposed action comes out as
+    "Bathymetry, Collate data and information from geology and different
+    sources...". Traced to exactly that on a real ISA summary table.
+
+    Two different table structures are checked for, because the real one
+    that motivated this turned out to have neither borders nor ruling
+    between its rows — see _find_real_tables for a genuinely bordered table,
+    and _find_table_region for a header rule broken into per-column segments
+    with nothing ruling the rows beneath it. Either way, the detected
+    table's own words are excluded from the ordinary text so the same
+    content is not also produced a second time, scrambled, by the path
+    meant for prose. Geometric cropping by coordinate was tried first for
+    the two-column case and rejected: clipping the page at an exact
+    x-coordinate can slice through a character whose glyph straddles the
+    cut line. The same reasoning applies here, which is why a table is
+    excluded by filtering whole objects rather than cropping a region.
+    """
+    tables = _find_real_tables(page)
+    if tables:
+        table_bboxes = [t.bbox for t in tables]
+        rest_of_page = page.filter(lambda obj: not _within_any_bbox(obj, table_bboxes))
+        prose_text = _extract_prose_text(rest_of_page, page.width)
+        table_texts = [_render_table_text(t) for t in tables]
+        return "\n\n".join([prose_text, *table_texts]).strip()
+
+    region = _find_table_region(page)
+    if region is not None:
+        data_top, boundaries = region
+        rest_of_page = page.filter(lambda obj: obj["top"] < data_top)
+        prose_text = _extract_prose_text(rest_of_page, page.width)
+        table_text = _render_rows_as_text(_table_from_column_boundaries(page, data_top, boundaries))
+        return "\n\n".join([prose_text, table_text]).strip()
+
+    return _extract_prose_text(page, page.width)
 
 
 def extract_pages(pdf_path: Path, use_ocr: bool = True) -> list[Page]:

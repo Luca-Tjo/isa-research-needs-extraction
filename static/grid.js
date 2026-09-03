@@ -17,37 +17,49 @@
 // copied; where the two must differ (MSR Strategic Priority), the field
 // holds the value that should be COPIED and a formatter supplies what is
 // DISPLAYED, reading a sibling field off the same row.
+//
+// formatter: "textarea" on every column that holds real prose. It sets
+// white-space: pre-wrap on the cell, and the layout engine treats a textarea
+// column as variable-height, so a row grows to fit the longest wrapped cell
+// in it instead of clipping a verbatim passage to one line. Short coded
+// fields (Gap ID, page, dates, vocabulary terms) are left alone -- giving
+// them wrapping would only make the rows taller for no gain.
+const TEXT = "textarea";
+
 const CODED_COLUMNS = [
-  { title: "Gap ID", field: "gap_id", width: 90 },
-  { title: "Source Document ID", field: "doc_id", width: 140 },
-  { title: "Full Title", field: "full_title", width: 220 },
-  { title: "Source Type", field: "source_type", width: 140 },
+  { title: "Gap ID", field: "gap_id", width: 80 },
+  { title: "Source Document ID", field: "doc_id", width: 110 },
+  { title: "Full Title", field: "full_title", width: 240, formatter: TEXT },
+  { title: "Source Type", field: "source_type", width: 130, formatter: TEXT },
   {
     title: "MSR Strategic Priority",
     field: "priority_token",
-    width: 260,
+    width: 230,
+    // A custom formatter cannot also be "textarea", so the variable-height
+    // behaviour is asked for explicitly and the wrapping comes from CSS.
+    variableHeight: true,
+    cssClass: "wrap-cell",
     formatter: (cell) => escapeHtml(cell.getRow().getData().priority_label || ""),
   },
-  { title: "Subcategory", field: "subcategory", width: 180 },
-  { title: "Specific Research Need", field: "specific_need", width: 180 },
-  { title: "Verbatim Text", field: "verbatim", width: 380 },
-  { title: "Geographic Area", field: "geographic_area", width: 150 },
-  { title: "Scale", field: "scale", width: 180 },
-  { title: "Mineral Type", field: "mineral_type", width: 160 },
-  { title: "Gap Type", field: "gap_type", width: 100 },
-  { title: "Internal or External", field: "internal_external", width: 140 },
-  { title: "Date of Source", field: "date_of_source", width: 130 },
-  { title: "Notes", field: "notes", width: 320 },
+  { title: "Subcategory", field: "subcategory", width: 150, formatter: TEXT },
+  { title: "Specific Research Need", field: "specific_need", width: 170, formatter: TEXT },
+  { title: "Verbatim Text", field: "verbatim", width: 460, formatter: TEXT },
+  { title: "Geographic Area", field: "geographic_area", width: 150, formatter: TEXT },
+  { title: "Scale", field: "scale", width: 170, formatter: TEXT },
+  { title: "Mineral Type", field: "mineral_type", width: 140, formatter: TEXT },
+  { title: "Gap Type", field: "gap_type", width: 95 },
+  { title: "Internal or External", field: "internal_external", width: 120 },
+  { title: "Date of Source", field: "date_of_source", width: 115 },
+  { title: "Notes", field: "notes", width: 380, formatter: TEXT },
 ];
 
-// Other Info's workbook tab has only two real columns. Page and reason are
-// shown for triage but marked clipboard:false, so a copied range matches
-// the workbook's real two-column tab exactly.
+// One row per document — a synthesized summary, not a passage. Both columns
+// match the workbook's own two-column tab exactly, so both are fully
+// copyable; there is no separate Page/Reason to protect from a copy any
+// more, since those belonged to the old per-passage design this replaced.
 const OTHER_INFO_COLUMNS = [
-  { title: "Important passages to keep note of", field: "passage", width: 460 },
-  { title: "DOC ID", field: "doc_id", width: 110 },
-  { title: "Page", field: "page", width: 90, clipboard: false },
-  { title: "Why it was kept", field: "reason", width: 260, clipboard: false },
+  { title: "Important passages to keep note of", field: "summary", width: 700, formatter: TEXT },
+  { title: "DOC ID", field: "doc_id", width: 100 },
 ];
 
 let table = null;
@@ -67,6 +79,12 @@ function initGrid() {
     data: [],
     layout: "fitDataFill",
     height: "100%",
+
+    // Wrapped text reads as one block per cell, so it has to start at the top
+    // of the row. Left at the default it would sit vertically centred, and a
+    // two-line cell beside a ten-line one would float in the middle of the
+    // row with no obvious connection to either neighbour.
+    columnDefaults: { vertAlign: "top", headerVertical: false },
 
     // Real range selection and clipboard copy, both free in Tabulator.
     selectableRange: true,
@@ -155,6 +173,9 @@ function applyFilters() {
 function updateRowCount() {
   const total = table.getDataCount("active");
   document.getElementById("row-count").textContent = `${total} row${total === 1 ? "" : "s"}`;
+  // Defined in app.js, which loads after this file -- guarded so the grid
+  // still works if that ever stops being true.
+  if (typeof syncUploadPanel === "function") syncUploadPanel(total);
 }
 
 function clearFilters() {

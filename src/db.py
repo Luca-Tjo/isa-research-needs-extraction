@@ -128,23 +128,24 @@ CREATE TABLE IF NOT EXISTS {name} (
 CREATE INDEX IF NOT EXISTS idx_{name}_doc ON {name}(doc_id);
 """
 
-# Other Info is deliberately narrower — the tab has only two columns. Page and
-# reason are shown on screen but never copied to Excel.
+# One row per document, by design — not one row per passage. An early version
+# wrote a scattered row for every flagged passage, which for one real document
+# produced eight loose paragraphs of uncertain value. What a researcher
+# actually wants here is a synthesis: what does this document contain that is
+# worth remembering, not caught elsewhere as a research need? doc_id is the
+# primary key because of that "one row" rule, not four digits of habit — a
+# second run of the same document REPLACES its row rather than adding another
+# one, on every run, regardless of whether the coded tables were told to add
+# alongside their existing rows or replace them (see db.upsert_other_info).
 OTHER_INFO_SQL = """
 CREATE TABLE IF NOT EXISTS other_info (
-    row_id      INTEGER PRIMARY KEY AUTOINCREMENT,
-    passage_id  INTEGER,
+    doc_id      TEXT PRIMARY KEY,   -- B: "DOC ID"
     run_id      TEXT,
-    passage     TEXT,      -- A: "Important passages to keep note of"
-    doc_id      TEXT,      -- B: "DOC ID"
-    page        INTEGER,   -- screen only
-    reason      TEXT,      -- screen only: one line on why it was kept
+    summary     TEXT,      -- A: "Important passages to keep note of"
     provider    TEXT,
     model       TEXT,
-    verbatim_verified INTEGER DEFAULT 0,
     created_at  TEXT
 );
-CREATE INDEX IF NOT EXISTS idx_other_info_doc ON other_info(doc_id);
 """
 
 
@@ -182,8 +183,26 @@ def init() -> None:
         conn.executescript(SCHEMA)
         for name in CODED_TABLES:
             conn.executescript(CODED_TABLE_SQL.format(name=name))
+        _migrate_other_info_table(conn)
         conn.executescript(OTHER_INFO_SQL)
         _migrate_runs_table(conn)
+
+
+def _migrate_other_info_table(conn: sqlite3.Connection) -> None:
+    """
+    Drop the old per-passage other_info table, if this database still has one.
+
+    Its shape changed outright — many rows keyed by an autoincrement row_id to
+    one row keyed by doc_id — which an ALTER TABLE cannot express, unlike the
+    plain column additions _migrate_runs_table handles. Safe to just drop:
+    other_info is entirely derived from passages, which are untouched by this,
+    so anything lost here comes back the next time each document is run.
+    Detected by the presence of the old "passage" column, which the new shape
+    does not have.
+    """
+    existing = {row["name"] for row in conn.execute("PRAGMA table_info(other_info)").fetchall()}
+    if "passage" in existing:
+        conn.execute("DROP TABLE other_info")
 
 
 # Columns added to `runs` after it was first created. CREATE TABLE IF NOT
@@ -481,9 +500,40 @@ def insert_coded_rows(table: str, records: list[dict]) -> int:
     return _insert_rows(table, records)
 
 
-def insert_other_info(records: list[dict]) -> int:
-    """Write rows into the Other Info tab."""
-    return _insert_rows(TABLE_OTHER_INFO, records)
+def upsert_other_info(doc_id: str, run_id: str, summary: str, provider: str, model: str) -> None:
+    """
+    Write this document's one Other Info row, replacing whatever it had.
+
+    Deliberately unconditional — it overwrites the previous summary for this
+    doc_id even when the run that produced it chose "add alongside" for the
+    two coded tables. Keeping several stale summaries around after a re-run
+    would break the "one row per document" invariant the whole point of this
+    table rests on; the coded tables can meaningfully accumulate several
+    providers' opinions on the same passage, but a document only has one
+    current best summary of what it contains.
+    """
+    doc_id = normalise_doc_id(doc_id)
+    with _write_lock, connect() as conn:
+        conn.execute(
+            """
+            INSERT INTO other_info (doc_id, run_id, summary, provider, model, created_at)
+            VALUES (:doc_id, :run_id, :summary, :provider, :model, :created_at)
+            ON CONFLICT(doc_id) DO UPDATE SET
+                run_id = excluded.run_id,
+                summary = excluded.summary,
+                provider = excluded.provider,
+                model = excluded.model,
+                created_at = excluded.created_at
+            """,
+            {
+                "doc_id": doc_id,
+                "run_id": run_id,
+                "summary": summary,
+                "provider": provider,
+                "model": model,
+                "created_at": _now(),
+            },
+        )
 
 
 def _insert_rows(table: str, records: list[dict]) -> int:
@@ -512,7 +562,9 @@ def fetch_rows(table: str, doc_id: Optional[str] = None) -> list[dict]:
     if doc_id:
         query += " WHERE doc_id = ?"
         params = (normalise_doc_id(doc_id),)
-    query += " ORDER BY row_id DESC"
+    # other_info has no row_id — it is keyed by doc_id, one row each, and
+    # created_at DESC gives the same "most recently produced first" order.
+    query += " ORDER BY created_at DESC" if table == TABLE_OTHER_INFO else " ORDER BY row_id DESC"
 
     with connect() as conn:
         rows = conn.execute(query, params).fetchall()

@@ -86,6 +86,16 @@ Adjacent sentences making different points are separate passages. Do not merge
 a whole section into one enormous quote, and do not split a single point across
 several rows.
 
+A LINE STARTING "[TABLE DETECTED" MARKS A REAL TABLE
+The tool has already pulled a gridded table out of the page for you, columns
+separated by " | " so they read cleanly instead of being scrambled together.
+Code its rows exactly as you would any other text — a row can be a research
+need, a way of addressing one, both, or neither. In addition, record ONE extra
+"{TABLE_OTHER_INFO}" passage for the table as a whole (verbatim: just its
+header line), noting plainly that this table exists and what it cross-references
+— a researcher assembling a report later will want to know a table like this is
+in the document even though its individual rows are already captured elsewhere.
+
 RETURNING NOTHING IS A CORRECT ANSWER
 Participant lists, agendas, reference lists, figure captions, tables of contents
 and raw data tables contain nothing to extract. Return an empty array for them.
@@ -269,8 +279,19 @@ BOUNDARY RULES
 
 FIELDS TO FILL
 
-Priority: 1 to 8, or null. Use null only where the passage genuinely is a
-research need but fits no priority — then explain in Notes. Do not force a fit.
+Priority: 1 to 8, or null. Use null both where the passage genuinely fits no
+priority, AND where you are not genuinely confident which of several plausible
+priorities is correct — a forced guess the researcher has to catch and fix costs
+more of his time than a blank he can fill in himself. Either way, explain in
+Notes what you considered and why you left it open. Do not force a fit, and do
+not force a confident-sounding choice you do not actually have.
+
+For a passage going to addressing a research need specifically, the same
+applies to Subcategory: if it does not fit cleanly into the researcher's coding
+scheme, leave it blank and say in Notes what the passage is actually about, so
+he can categorise it himself rather than working from a wrong guess. A passage
+addressing a need should still be tied to it — say which need, or which
+heading, it addresses.
 
 Subcategory and Specific Research Need: exactly as listed above. For priority 1
 the Subcategory is Biotic or Abiotic and the named item goes in Specific Research
@@ -293,9 +314,21 @@ Notes, in this order of precedence:
      by that heading exactly.
   2. If the passage is about making data from different sources comparable or
      shareable, begin with "Data standardisation case - ".
-  3. If the passage is ambiguous between categories, state the category you chose,
+  3. If the passage mentions a threshold as a detail of some other topic (see
+     Thresholds in the boundary rules), begin with "Threshold on " followed by
+     that other topic.
+  4. If the passage is ambiguous between categories, state the category you chose,
      the alternative, and why in one sentence.
-  4. Otherwise, one plain line stating what the research need actually is.
+  5. For a passage addressing a research need: if the text names who is
+     responsible for the action, or who should support it (the Commission, the
+     secretariat, contractors, sponsoring States, the scientific community),
+     name them. This is on top of whatever else these Notes say, not instead of
+     it.
+  6. Otherwise, one plain line stating what the research need actually is.
+
+A note must say something the verbatim text does not already say as plainly.
+Restating the quote in different words is not a note — say why it matters, what
+it connects to, or what is missing from it, not what it already states.
 
 MORE THAN ONE CATEGORY
 If a passage makes substantively distinct claims about more than one category,
@@ -370,6 +403,8 @@ def build_classification_prompt(passages: list[dict]) -> str:
     lines = ["Code each of these passages. Return one result per passage_id.\n"]
     for passage in passages:
         lines.append(f"--- passage_id: {passage['passage_id']}")
+        destination = "a research need" if passage.get("table_target") == TABLE_RESEARCH_NEEDS else "addressing a research need"
+        lines.append(f"This passage is: {destination}")
         if passage.get("key_heading"):
             lines.append(f"Section heading: {passage['key_heading']}")
         if passage.get("gap_type"):
@@ -391,3 +426,68 @@ def estimate_system_tokens(examples: list[dict] | None = None) -> int:
 
     text = build_classification_system(examples) + EXTRACTION_SYSTEM
     return int(len(text) / config.CHARS_PER_TOKEN)
+
+
+# --------------------------------------------------------------------------
+# Other Info synthesis — one document-level summary, not a row per passage
+# --------------------------------------------------------------------------
+#
+# Everything else this file builds asks the model to judge individual
+# passages. This is the one exception: it runs once per document, after
+# stage 2 has finished, over whatever it flagged as "worth keeping but not a
+# research need" — reference material, definitions, and the existence of any
+# tables detected in pdf_extract.py. The point is not to keep those passages
+# around individually; a scattering of loose paragraphs is not what a
+# researcher wants to find months later. It is to say, in one paragraph,
+# what actually matters about this document for someone writing a report.
+
+OTHER_INFO_SYNTHESIS_SYSTEM = """\
+You are writing ONE short paragraph capturing what is worth remembering about
+an International Seabed Authority document, for a researcher who will not
+re-read it but needs to know what is in it while writing a report.
+
+You are given passages already flagged as reference material or notable
+content — not research needs, and not ways of addressing them; those are
+recorded elsewhere. Some may describe a table the tool detected in the
+document; if so, say plainly that the document contains such a table and what
+it cross-references (for example: a summary table linking knowledge gaps,
+proposed actions and the body responsible for each).
+
+Write three to six sentences. Do not restate individual research needs. Do not
+simply list the passages back — synthesise them into what a researcher
+skimming this document six months from now would actually want flagged: a
+notable table's existence, an adopted definition or criterion worth citing,
+or context needed to interpret the evidence in this document.
+
+If the passages given do not add up to anything worth keeping, say so plainly
+in one sentence rather than manufacturing significance.
+
+Return only JSON matching the schema. No preamble, no markdown fencing.\
+"""
+
+OTHER_INFO_SYNTHESIS_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "summary": {
+            "type": "string",
+            "description": "Three to six sentences. One paragraph, no line breaks.",
+        },
+    },
+    "required": ["summary"],
+    "additionalProperties": False,
+}
+
+
+def build_other_info_synthesis_prompt(document: dict, passages: list[dict]) -> str:
+    """The variable half of the synthesis request: the document and its flagged passages."""
+    title = (document.get("full_title") or "").strip()
+    doc_type = (document.get("doc_type") or "").strip()
+    lines = []
+    if title:
+        lines.append(f'Document: "{title}"' + (f" ({doc_type})" if doc_type else ""))
+    lines.append(f"\n{len(passages)} passage(s) flagged during reading:\n")
+    for passage in passages:
+        lines.append(f"- {passage['verbatim']}")
+        if passage.get("need_statement"):
+            lines.append(f"  Why it was flagged: {passage['need_statement']}")
+    return "\n".join(lines)
