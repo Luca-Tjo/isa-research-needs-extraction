@@ -1,4 +1,12 @@
 * { box-sizing: border-box; }
+
+/* The browser's own [hidden] rule is display: none, but any author rule that
+   sets display beats it regardless of specificity -- and .field sets
+   display: flex. That silently defeated the hidden attribute on #doc-meta,
+   so the empty "Title: / Type: / Date:" block sat above the table at all
+   times waiting for a document lookup that had not happened. Anything using
+   the hidden attribute needs this to actually stay hidden. */
+[hidden] { display: none !important; }
 body {
   margin: 0;
   font-family: -apple-system, Segoe UI, Roboto, sans-serif;
@@ -12,9 +20,29 @@ body {
 .topbar {
   background: #fff;
   border-bottom: 1px solid #d8dee4;
-  padding: 12px 20px;
+  padding: 8px 20px 10px;
+  flex: 0 0 auto;
 }
-.topbar h1 { margin: 0 0 10px; font-size: 18px; }
+.topbar h1 { margin: 0 0 8px; font-size: 16px; }
+
+/* The upload form is needed when starting a run and never while reading the
+   results, but it was holding about a third of the window open permanently.
+   Collapsed by default; app.js remembers the choice and opens it on its own
+   when there is nothing in the table yet. */
+.upload-panel > summary {
+  cursor: pointer;
+  display: inline-block;
+  padding: 5px 12px;
+  border: 1px solid #cbd2d9;
+  border-radius: 4px;
+  background: #f6f7f9;
+  font-size: 13px;
+  font-weight: 600;
+  color: #52606d;
+  user-select: none;
+}
+.upload-panel > summary:hover { background: #eef1f4; color: #1f2933; }
+.upload-panel[open] > summary { margin-bottom: 10px; }
 
 .upload-form {
   display: flex;
@@ -110,24 +138,76 @@ dialog h2 { margin-top: 0; font-size: 16px; }
   display: flex;
   flex-wrap: wrap;
   align-items: flex-end;
-  gap: 10px;
-  padding: 10px 20px;
+  gap: 6px 10px;
+  padding: 6px 20px 7px;
   background: #fff;
   border-bottom: 1px solid #d8dee4;
+  flex: 0 0 auto;
 }
 .filter-field { display: flex; flex-direction: column; gap: 2px; font-size: 12px; }
 .filter-field label { color: #7b8794; }
-.filter-field select { padding: 4px 6px; border: 1px solid #cbd2d9; border-radius: 4px; font-size: 12px; min-width: 130px; }
+.filter-field select {
+  padding: 3px 6px;
+  border: 1px solid #cbd2d9;
+  border-radius: 4px;
+  font-size: 12px;
+  min-width: 110px;
+  max-width: 170px;
+}
 .row-count { margin-left: auto; font-size: 12px; color: #7b8794; }
 
-main { flex: 1; padding: 12px 20px; min-height: 0; }
-#grid { height: 100%; width: 100%; }
+/* min-height: 0 is what actually lets the grid have the leftover height. A
+   flex child defaults to min-height: auto, which refuses to shrink below its
+   content -- so without this the table pushes main taller than the viewport
+   and the whole page scrolls instead of the table scrolling inside it. */
+main { flex: 1 1 auto; padding: 10px 16px 0; min-height: 0; display: flex; }
+
+#grid {
+  flex: 1 1 auto;
+  min-height: 0;
+  width: 100%;
+  background: #fff;
+  border: 1px solid #c3ccd5;
+  border-radius: 6px;
+  box-shadow: 0 1px 3px rgba(15, 30, 50, 0.08);
+  overflow: hidden;
+}
+
+/* Legibility inside the table. Wrapped prose needs line spacing and a little
+   breathing room at the edges of a cell, or a ten-line verbatim passage
+   becomes a solid block. */
+.tabulator { font-size: 13px; border: none; background: #fff; }
+.tabulator .tabulator-header {
+  background: #f0f3f6;
+  border-bottom: 2px solid #c3ccd5;
+  font-size: 12px;
+}
+.tabulator .tabulator-header .tabulator-col { background: #f0f3f6; }
+.tabulator .tabulator-header .tabulator-col-title {
+  white-space: normal;
+  line-height: 1.3;
+  font-weight: 600;
+  color: #3e4c59;
+}
+.tabulator .tabulator-cell {
+  padding: 7px 9px;
+  line-height: 1.45;
+  border-right: 1px solid #e8ecf0;
+}
+.tabulator .tabulator-row { border-bottom: 1px solid #e2e7ec; }
+.tabulator .tabulator-row:nth-child(even) { background: #fafbfc; }
+.tabulator .tabulator-row:hover { background: #eef4fb; }
+
+/* The MSR Strategic Priority column carries a custom formatter, so it cannot
+   use the textarea formatter that wraps every other prose column. */
+.tabulator .tabulator-cell.wrap-cell { white-space: pre-wrap; }
 
 .copy-hint {
   text-align: center;
-  padding: 6px;
+  padding: 5px;
   background: #fff;
   border-top: 1px solid #d8dee4;
+  flex: 0 0 auto;
 }
 
 .range-selected {
@@ -137,20 +217,21 @@ main { flex: 1; padding: 12px 20px; min-height: 0; }
 /* Outcomes of runs that have finished. Three tones, because there are three
    genuinely different things that can happen and only one of them is fine:
    a clean finish, a finish that lost part of the document, and a failure. */
-.outcome-bar { display: flex; flex-direction: column; gap: 6px; margin-top: 8px; }
+.outcome-bar { display: flex; flex-direction: column; gap: 4px; margin-top: 8px; }
 .outcome {
   position: relative;
-  padding: 8px 28px 8px 10px;
-  border-radius: 4px;
+  padding: 4px 26px 4px 8px;
+  border-radius: 3px;
   border-left: 3px solid;
-  font-size: 13px;
+  font-size: 12px;
+  line-height: 1.35;
   background: #f5f7fa;
 }
 .outcome.good { border-color: #1a7f37; }
 .outcome.warn { border-color: #b26a00; background: #fdf6ec; }
 .outcome.bad  { border-color: #b42318; background: #fdf1f0; }
-.outcome-detail { color: #52606d; margin-top: 2px; }
-.outcome-warning { color: #8a4b00; margin-top: 4px; font-weight: 600; }
+.outcome-detail { color: #52606d; margin-top: 1px; }
+.outcome-warning { color: #8a4b00; margin-top: 2px; font-weight: 600; }
 .outcome.bad .outcome-detail { color: #8a2a22; }
 .outcome-dismiss {
   position: absolute; top: 4px; right: 6px;

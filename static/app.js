@@ -10,6 +10,7 @@ let stagedUpload = null; // {run_id, doc_id, confidential} while waiting on the 
 document.addEventListener("DOMContentLoaded", () => {
   initGrid();
   loadProviders();
+  wireUploadPanel();
   wireUploadForm();
   wireTabs();
   wireFilters();
@@ -18,6 +19,56 @@ document.addEventListener("DOMContentLoaded", () => {
   pollSpend();
   setInterval(pollSpend, 3000);
 });
+
+// --------------------------------------------------------------------------
+// The collapsible upload panel
+// --------------------------------------------------------------------------
+//
+// The form is needed to start a run and never while reading the results, but
+// it held roughly a third of the window open at all times, which is most of
+// why the table felt cramped. Collapsed by default now, with the choice
+// remembered -- and opened on its own when the table is empty, since an empty
+// table means starting a run is the only thing there is to do.
+
+const UPLOAD_PANEL_KEY = "isa.uploadPanelOpen";
+
+function wireUploadPanel() {
+  const panel = document.getElementById("upload-panel");
+  if (!panel) return;
+
+  let stored = null;
+  try {
+    stored = localStorage.getItem(UPLOAD_PANEL_KEY);
+  } catch (e) {
+    // Private windows and locked-down profiles throw on access rather than
+    // returning null. A remembered preference is a convenience, not a
+    // requirement, so a failure here just means the default is used.
+  }
+  if (stored !== null) panel.open = stored === "1";
+
+  panel.addEventListener("toggle", () => {
+    try {
+      localStorage.setItem(UPLOAD_PANEL_KEY, panel.open ? "1" : "0");
+    } catch (e) {
+      /* see above */
+    }
+  });
+}
+
+// Called by grid.js whenever the row count changes.
+function syncUploadPanel(rowCount) {
+  const panel = document.getElementById("upload-panel");
+  if (!panel || rowCount > 0) return;
+  let stored = null;
+  try {
+    stored = localStorage.getItem(UPLOAD_PANEL_KEY);
+  } catch (e) {
+    /* no stored preference available */
+  }
+  // Only when the user has expressed no preference -- never reopen a panel
+  // they deliberately collapsed.
+  if (stored === null) panel.open = true;
+}
 
 // --------------------------------------------------------------------------
 // Providers
@@ -356,11 +407,25 @@ function renderStatusBar(activeRuns) {
 
 const dismissedRuns = new Set();
 
+// How recently a run must have finished to still be worth a card. The point
+// of this panel is that the outcome of a run you just watched does not
+// vanish -- not that every run ever sits permanently above the table. Without
+// a window like this the panel grew to four cards of old history and took
+// more room than the upload form it was meant to complement.
+const OUTCOME_WINDOW_MS = 30 * 60 * 1000;
+
 function renderOutcomes(recentRuns) {
   const bar = document.getElementById("outcome-bar");
+  const now = Date.now();
   const finished = (recentRuns || [])
-    .filter((r) => (r.status === "done" || r.status === "failed") && !dismissedRuns.has(r.run_id))
-    .slice(0, 4);
+    .filter((r) => {
+      if (r.status !== "done" && r.status !== "failed") return false;
+      if (dismissedRuns.has(r.run_id)) return false;
+      if (!r.finished_at) return false;
+      const finishedAt = Date.parse(r.finished_at);
+      return Number.isFinite(finishedAt) && now - finishedAt < OUTCOME_WINDOW_MS;
+    })
+    .slice(0, 3);
 
   if (finished.length === 0) {
     bar.innerHTML = "";

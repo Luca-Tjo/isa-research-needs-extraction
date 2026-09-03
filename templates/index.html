@@ -11,7 +11,9 @@
   <header class="topbar">
     <h1>ISA Research Needs Extraction Tool</h1>
 
-    <form id="upload-form" class="upload-form">
+    <details id="upload-panel" class="upload-panel">
+      <summary>New extraction</summary>
+      <form id="upload-form" class="upload-form">
       <div class="field">
         <label for="doc-id">Source Document ID</label>
         <input type="text" id="doc-id" name="doc_id" placeholder="e.g. 0007" autocomplete="off" required>
@@ -53,7 +55,8 @@
       <div class="field">
         <button type="submit" id="upload-btn">Read &amp; estimate cost</button>
       </div>
-    </form>
+      </form>
+    </details>
 
     <div id="status-bar" class="status-bar"></div>
     <div id="outcome-bar" class="outcome-bar"></div>
