@@ -304,23 +304,70 @@ def _find_table_region(page, min_segments: int = 3) -> tuple[float, list[float]]
     return data_top, boundaries
 
 
+def _merge_wrapped_lines(visual_rows: list[list[str]], anchor_column: int = 0) -> list[list[str]]:
+    """
+    Fold a table's wrapped lines back into logical rows.
+
+    _table_from_column_boundaries buckets one VISUAL LINE of words at a time
+    into columns — correct as far as it goes, but a real row is not one
+    line, and treating every wrapped line as its own row is what this
+    function replaces, not a design this file settled on. Confirmed on the
+    real "Summary of knowledge gaps" table: a row whose Knowledge gaps cell
+    ("Regional patterns of biodiversity") wrapped to 3 lines sat beside a
+    Research priorities cell that wrapped to 10, and treating each visual
+    line as its own row left seven lines with nothing in the first column
+    and the priorities text trailing off with no gap or action beside it —
+    exactly the row-misalignment scrambling this file exists to prevent,
+    just produced from the opposite direction of the original bug.
+
+    The rule is not simply "the anchor column (0, by default — the
+    leftmost) has content on this line" — a first attempt at that, checked
+    against the real table, split "Bathymetry, geology and regional-scale
+    mapping" into four separate rows, because that ANCHOR CELL ITSELF wraps
+    across four lines and every one of them has content in column 0. What
+    actually distinguishes a new row is that the anchor column was BLANK on
+    the line before it: a wrapping anchor cell has content there on
+    consecutive lines with no gap, while a genuine new row follows however
+    many lines it took the PREVIOUS row's longer cells to finish wrapping,
+    during which column 0 sat empty. Checked line by line against the real
+    table, that transition — blank, then filled — lines up exactly with
+    where a new row actually starts, in every case including the one that
+    broke the simpler rule.
+
+    This assumes the table names each row in its leftmost column, true of
+    the table this exists to fix and of most cross-reference tables, but
+    not universal — a table anchored by a different column is a known
+    remaining gap. A line with nothing in ANY column (a blank line between
+    sections) changes nothing and is dropped.
+    """
+    if not visual_rows:
+        return []
+
+    rows = [list(visual_rows[0])]
+    anchor_open = bool(visual_rows[0][anchor_column].strip())
+    for line in visual_rows[1:]:
+        if not any(cell.strip() for cell in line):
+            continue
+
+        anchor_now = bool(line[anchor_column].strip())
+        if anchor_now and not anchor_open:
+            rows.append(list(line))
+        else:
+            current = rows[-1]
+            for i, cell in enumerate(line):
+                if cell.strip():
+                    current[i] = f"{current[i]} {cell}".strip()
+        anchor_open = anchor_now
+    return rows
+
+
 def _table_from_column_boundaries(page, data_top: float, boundaries: list[float]) -> list[list[str]]:
     """
-    Bucket every word below a table's header into the header's own columns.
-
-    Rows here are visual lines, not logical table rows — a cell that wraps
-    across several lines produces several short table lines rather than one
-    merged one. That is a deliberate simplification, not an oversight: what
-    actually caused the scrambling this exists to fix was words from
-    DIFFERENT columns running together, and keeping each physical line's
-    columns correctly separated fixes exactly that. A model reading several
-    consecutive " | "-separated lines where the same columns keep being
-    non-empty reads them as one continuing row without difficulty — the
-    same way it already reads an ordinary wrapped paragraph as one thought
-    across several lines.
+    Bucket every word below a table's header into the header's own columns,
+    then fold wrapped lines back into logical rows — see _merge_wrapped_lines.
     """
     words = [w for w in page.extract_words() if w["top"] >= data_top]
-    rows: list[list[str]] = []
+    visual_rows: list[list[str]] = []
     for row in _cluster_rows(words):
         cells = ["" for _ in range(len(boundaries) - 1)]
         for word in sorted(row, key=lambda w: w["x0"]):
@@ -331,8 +378,8 @@ def _table_from_column_boundaries(page, data_top: float, boundaries: list[float]
                     column = i
                     break
             cells[column] = (cells[column] + " " + word["text"]).strip()
-        rows.append(cells)
-    return rows
+        visual_rows.append(cells)
+    return _merge_wrapped_lines(visual_rows)
 
 
 def _within_any_bbox(obj: dict, bboxes: list[tuple[float, float, float, float]]) -> bool:

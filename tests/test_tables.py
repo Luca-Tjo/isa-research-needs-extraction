@@ -178,6 +178,70 @@ def test_a_table_with_no_vertical_dividers_still_separates_columns():
     assert "Bathymetry mapping | Collate multibeam surveys | Secretariat" in text, text
 
 
+def test_a_multi_line_anchor_cell_is_not_split_into_several_rows():
+    """
+    The bug in the fix itself, found from a real run rather than in review.
+
+    _merge_wrapped_lines shipped first with a simpler rule -- "the anchor
+    column has content on this line" -- checked only against cells that fit
+    on one line. The first real multi-page run produced this instead:
+    "Regional | Practical first steps... | Establish how... | Legal and |
+    Secretariat | Long-term," followed by "patterns of | focus on basic..."
+    and "biodiversity | and on a compilation..." as three SEPARATE rows,
+    because the anchor cell itself -- "Regional patterns of biodiversity" --
+    wraps across three lines, and every one of them has content in column 0.
+
+    Shaped directly on that real failure: an anchor cell that wraps across
+    several lines, sitting next to a neighbour that wraps across even more.
+    """
+    visual_rows = [
+        ["Regional", "Practical first steps at this scale may", "Establish how such data", "Legal and", "Secretariat", "Long-term,"],
+        ["patterns of", "focus on basic ecological matrices", "already in the DeepData", "Technical", "", "continuous"],
+        ["biodiversity", "and on a compilation of available", "database could be used.", "Commission", "", "efforts"],
+        ["", "regional data on taxa linked to", "", "", "", ""],
+        ["", "spatial, temporal variables.", "", "", "", ""],
+        ["", "", "", "", "", ""],  # a fully blank line between rows -- must be dropped, not counted
+        ["Oceanography", "Elucidate deep-water circulation", "Continue to establish.", "Secretariat", "", "Long-term,"],
+    ]
+
+    rows = pdf_extract._merge_wrapped_lines(visual_rows)
+
+    assert len(rows) == 2, f"expected 2 logical rows, got {len(rows)}: {rows}"
+    assert rows[0][0] == "Regional patterns of biodiversity"
+    assert rows[0][1] == (
+        "Practical first steps at this scale may focus on basic ecological matrices "
+        "and on a compilation of available regional data on taxa linked to "
+        "spatial, temporal variables."
+    )
+    assert rows[0][3] == "Legal and Technical Commission"
+    assert rows[1][0] == "Oceanography"
+
+
+def test_a_new_row_is_told_apart_from_the_anchors_own_wrap_by_the_blank_line_before_it():
+    """
+    The actual rule, isolated: a new row is signalled by column 0 going from
+    BLANK on the previous line to filled on this one -- not merely by being
+    filled. Two lines with identical content in column 0 must be told apart
+    purely by what came immediately before them.
+    """
+    # Column 0 filled on every line, no blank ever separates them -- one
+    # single-column cell wrapping across three lines, never a new row.
+    all_wrapping = [["Alpha", ""], ["Beta", ""], ["Gamma", ""]]
+    assert len(pdf_extract._merge_wrapped_lines(all_wrapping)) == 1
+
+    # The same three lines, but with a blank-column-0 line inserted before
+    # the third -- that blank is what makes "Gamma" a genuine new row.
+    with_gap = [["Alpha", "x"], ["", "y"], ["Gamma", "z"]]
+    rows = pdf_extract._merge_wrapped_lines(with_gap)
+    assert len(rows) == 2
+    assert rows[0] == ["Alpha", "x y"]
+    assert rows[1] == ["Gamma", "z"]
+
+
+def test_merge_wrapped_lines_on_an_empty_table_returns_nothing():
+    assert pdf_extract._merge_wrapped_lines([]) == []
+
+
 def test_an_ordinary_single_column_page_is_unaffected():
     """No table structure anywhere -- must fall straight through to plain prose."""
     pdf_path = _TMPDIR / "plain.pdf"
