@@ -264,8 +264,22 @@ def _normalise_for_matching(text: str) -> str:
     real 1,933-character passage from document 0007 where joining with
     nothing scored 0.9395 (a false failure just under the 0.95 threshold) and
     joining with a space scored a perfect 1.0 exact match.
+
+    Page markers are stripped for the same reason. chunker.py inserts a
+    literal "[page 34]" between two pages' text so the model can cite where a
+    passage came from — but a real passage spanning that exact page break
+    then has that marker sitting inside the source text at precisely the
+    point its own sentence continues, which the model's clean quote
+    obviously does not contain. Found from real rows in document 0007: 4 of
+    5 flagged "unverified" checked by hand against a marker-free re-read of
+    the source turned out to be entirely accurate quotes, wrongly flagged
+    only because chunk.text's own bookkeeping was sitting in the way of the
+    comparison. This is a false positive in the flag, not a lenient check —
+    an actually reworded quote still fails: stripping five characters of
+    marker text does not make unrelated prose look like a match.
     """
     text = text.replace("\xa0", " ")
     text = re.sub(r"-\s*\n\s*", " ", text)
+    text = re.sub(r"\[page \d+\]", " ", text)
     text = re.sub(r"\s+", " ", text)
     return text.strip().casefold()
