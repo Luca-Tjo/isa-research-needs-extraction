@@ -27,7 +27,14 @@
 const TEXT = "textarea";
 
 const CODED_COLUMNS = [
-  { title: "Gap ID", field: "gap_id", width: 80 },
+  // Gap ID is deliberately not a column here. The tool numbers it
+  // sequentially within one document (research_needs.gap_id is still
+  // computed and stored — see db.next_gap_id — for the tool's own internal
+  // bookkeeping), which reads as a real bug once two documents' rows sit
+  // in the same workbook tab: 0007's Gap 0001 and 0032's Gap 0001 are not
+  // continuations of each other, but nothing about the pasted column says
+  // so. Luca numbers this column himself in the workbook rather than trust
+  // a per-document count that looks continuous but is not.
   { title: "Source Document ID", field: "doc_id", width: 110 },
   { title: "Full Title", field: "full_title", width: 240, formatter: TEXT },
   { title: "Source Type", field: "source_type", width: 130, formatter: TEXT },
