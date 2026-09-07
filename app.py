@@ -189,12 +189,25 @@ def api_upload():
         }
     )
 
+    # The replace-or-add dialog in the interface gates on
+    # document.existing_rows, exactly like the live-typing preview at
+    # /api/documents/<doc_id> already does — that endpoint is a different
+    # code path, hit before a file is even attached, and its own
+    # existing_rows never reaches this response. Missing here, this key was
+    # always undefined once an upload actually completed, so the dialog's
+    # own "more than zero existing rows" check was always false and a
+    # second run of the same document silently stacked its rows onto the
+    # first's without ever offering the choice — confirmed against two real
+    # runs of 0032 that both did exactly this.
+    existing_rows = db.document_has_rows(doc_id)
+    document_with_rows = {**document, "existing_rows": existing_rows} if document else None
+
     return jsonify(
         {
             "run_id": run_id,
             "doc_id": doc_id,
             "document_found": document is not None,
-            "document": document,
+            "document": document_with_rows,
             "confidential": confidential,
             "pages": page_summary["pages"],
             "empty_pages": page_summary["empty_pages"],
