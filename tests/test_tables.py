@@ -346,6 +346,24 @@ def test_extraction_prompt_treats_the_research_need_as_the_passage_boundary():
     assert "not per sentence" in prompts.EXTRACTION_SYSTEM.lower()
 
 
+def test_need_statement_cannot_be_used_to_dodge_the_verbatim_context_rule():
+    """
+    Luca ran 0032 again after the first context fix and reported real
+    progress, but the context landed in Notes rather than in the verbatim
+    quote itself. The reason: need_statement's own schema description
+    invited exactly that ("say what the need actually is") without ever
+    being told that doing so instead of extending verbatim just moves the
+    same shortfall one field over, since need_statement is what stage 3's
+    Notes column is built from.
+    """
+    normalized = " ".join(prompts.EXTRACTION_SYSTEM.lower().split())
+    assert "need_statement" in prompts.EXTRACTION_SYSTEM
+    assert "one field over" in normalized
+
+    need_statement_field = prompts.EXTRACTION_SCHEMA["properties"]["passages"]["items"]["properties"]["need_statement"]
+    assert "not a substitute for verbatim context" in need_statement_field["description"].lower()
+
+
 def test_notes_are_told_never_to_cite_an_internal_passage_id():
     """
     Luca's real question on Gap 6: "What does 'passage 27' mean here?" —

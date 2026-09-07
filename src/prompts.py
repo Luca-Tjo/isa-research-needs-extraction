@@ -89,6 +89,13 @@ gap statement's own sentence does not name what it is about, extend the quote
 backward to the sentence that does, rather than sending the bare statement and
 trusting the Notes column to supply what the quote left out.
 
+This means need_statement too, not only Notes. need_statement is what stage
+3 reads to write Notes — writing the missing site, subject or quantity into
+need_statement while leaving verbatim short moves the exact same problem one
+field over instead of solving it. If a fact is needed to understand the
+passage, it belongs in verbatim. need_statement explains why the passage
+matters; it does not supply what the passage itself left out.
+
 HEADINGS THAT SIGNAL PRIORITY
 If a passage sits under a heading the document itself designates as key or
 priority research needs, knowledge gaps, or data gaps, put that heading exactly
@@ -151,7 +158,13 @@ EXTRACTION_SCHEMA = {
                     },
                     "need_statement": {
                         "type": "string",
-                        "description": "One plain line saying what the research need actually is, or why the passage is worth keeping.",
+                        "description": (
+                            "One plain line saying what the research need actually is, or why the "
+                            "passage is worth keeping. This feeds stage 3's Notes column, not a "
+                            "substitute for verbatim context — writing the site, the subject, or the "
+                            "quantity here INSTEAD OF extending verbatim to include them is the same "
+                            "mistake the verbatim rules above exist to prevent, just one field over."
+                        ),
                     },
                     "key_heading": {
                         "type": "string",

@@ -107,6 +107,7 @@ def store_coded_rows(run_id: str, rows_by_table: dict[str, list[dict]]) -> dict[
     """
     run = db.get_run(run_id) or {}
     written: dict[str, int] = {}
+    documents: dict[str, dict] = {}  # doc_id -> db.get_document(doc_id), fetched once each
 
     for table, rows in rows_by_table.items():
         if not rows:
@@ -118,11 +119,27 @@ def store_coded_rows(run_id: str, rows_by_table: dict[str, list[dict]]) -> dict[
             doc_id = row["doc_id"]
             if doc_id not in next_number:
                 next_number[doc_id] = db.next_gap_id(table, doc_id)
+            if doc_id not in documents:
+                documents[doc_id] = db.get_document(doc_id) or {}
+            document = documents[doc_id]
+
             row["run_id"] = run_id
             row["gap_id"] = f"{next_number[doc_id]:04d}"
             next_number[doc_id] += 1
             row["provider"] = run.get("provider", "")
             row["model"] = run.get("model", "")
+
+            # Full Title, Source Type, Internal/External and Date of Source
+            # were left for the workbook's own XLOOKUP formulas to fill in
+            # after pasting. The tool already has this exact data in the
+            # document register it looked up to build the extraction prompt
+            # in the first place — writing it directly here means a pasted
+            # row is already complete, with nothing depending on XLOOKUP
+            # resolving correctly (or existing at all) once it lands.
+            row["full_title"] = document.get("full_title") or ""
+            row["source_type"] = document.get("doc_type") or ""
+            row["internal_external"] = document.get("internal_external") or ""
+            row["date_of_source"] = document.get("date_published") or ""
         written[table] = db.insert_coded_rows(table, rows)
 
     return written

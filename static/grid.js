@@ -40,6 +40,17 @@ const CODED_COLUMNS = [
     variableHeight: true,
     cssClass: "wrap-cell",
     formatter: (cell) => escapeHtml(cell.getRow().getData().priority_label || ""),
+    // Tabulator's clipboard export copies a cell's RENDERED output by
+    // default -- whatever the formatter above produced -- not the raw
+    // field value, unless told otherwise here. That silently defeated the
+    // whole point of this column: pasted rows were getting the readable
+    // sentence in the workbook's MSR Strategic Priority cell instead of
+    // the underscored token the Subcategory dropdown actually resolves
+    // against via INDIRECT, breaking that dropdown on every pasted row.
+    // formatterClipboard: false skips the display formatter for copying
+    // specifically, so the clipboard gets priority_token -- the field
+    // itself -- exactly as framework.py's token table spells it.
+    formatterClipboard: false,
   },
   { title: "Subcategory", field: "subcategory", width: 150, formatter: TEXT },
   { title: "Specific Research Need", field: "specific_need", width: 170, formatter: TEXT },
