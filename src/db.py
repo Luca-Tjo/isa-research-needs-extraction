@@ -22,7 +22,7 @@ import json
 import sqlite3
 import threading
 from contextlib import contextmanager
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Any, Iterator, Optional
 
 import config
@@ -316,14 +316,44 @@ def get_run(run_id: str) -> Optional[dict]:
     return dict(row) if row else None
 
 
+# A staged run has no natural way to leave that state on its own — it is
+# only waiting on a confirm click, and that click might never come, because
+# the tab was closed, the browser crashed, or the cost dialog was simply
+# abandoned. Found from a real one that sat in the status bar as "Waiting
+# for confirmation" for five days, with no button anywhere in the interface
+# that could clear it. Confirmed and queued runs are never touched here —
+# once a run is actually processing, chunks_done moving is real progress, not
+# staleness, however long a local model takes.
+STAGED_RUN_TIMEOUT_MINUTES = 30
+
+
+def _expire_stale_staged_runs(conn: sqlite3.Connection) -> None:
+    cutoff = (datetime.now(timezone.utc) - timedelta(minutes=STAGED_RUN_TIMEOUT_MINUTES)).isoformat(
+        timespec="seconds"
+    )
+    stale = conn.execute(
+        "SELECT run_id FROM runs WHERE status = 'staged' AND started_at < ?", (cutoff,)
+    ).fetchall()
+    for row in stale:
+        # The uploaded PDF is cleaned up here too, not left for someone to
+        # notice later — an abandoned run is exactly as done with its file
+        # as an explicitly cancelled one, see app.py's /api/cancel.
+        (config.UPLOAD_DIR / f"{row['run_id']}.pdf").unlink(missing_ok=True)
+    conn.execute("UPDATE runs SET status = 'cancelled' WHERE status = 'staged' AND started_at < ?", (cutoff,))
+
+
 def active_runs() -> list[dict]:
     """
     Jobs still in progress, newest first.
 
     Drives the two-lane status bar, so a four-hour local job is never mistaken
-    for a stalled one.
+    for a stalled one. Expires abandoned staged runs first — see
+    _expire_stale_staged_runs — so polling this (already happening every few
+    seconds from the interface) is what keeps the status bar self-cleaning,
+    with no separate background sweep needed.
     """
-    with connect() as conn:
+    with _write_lock, connect() as conn:
+        _expire_stale_staged_runs(conn)
         rows = conn.execute(
             """
             SELECT * FROM runs
@@ -498,6 +528,33 @@ def insert_coded_rows(table: str, records: list[dict]) -> int:
     if table not in CODED_TABLES:
         raise ValueError(f"Unknown table: {table}")
     return _insert_rows(table, records)
+
+
+def delete_coded_rows_for_run(run_id: str) -> None:
+    """
+    Remove every research_needs and addressing_research_needs row a run
+    produced, for tools/reclassify.py's --fresh mode: re-coding a run from
+    scratch after a framework change starts by discarding what the OLD
+    framework produced, not adding the new coding alongside it.
+    """
+    with _write_lock, connect() as conn:
+        for table in CODED_TABLES:
+            conn.execute(f"DELETE FROM {table} WHERE run_id = ?", (run_id,))
+
+
+def reset_classification(run_id: str) -> int:
+    """
+    Mark a run's passages as not yet coded, so run_classification() picks
+    them all up again. Other Info passages are excluded — they never go
+    through stage 3 and resetting them would be meaningless, since
+    passages_to_classify() filters them out on table_target regardless.
+    """
+    with _write_lock, connect() as conn:
+        cursor = conn.execute(
+            "UPDATE passages SET classified = 0 WHERE run_id = ? AND table_target != ?",
+            (run_id, TABLE_OTHER_INFO),
+        )
+    return cursor.rowcount
 
 
 def upsert_other_info(doc_id: str, run_id: str, summary: str, provider: str, model: str) -> None:
