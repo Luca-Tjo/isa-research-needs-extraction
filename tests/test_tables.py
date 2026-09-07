@@ -388,6 +388,40 @@ def test_thresholds_vs_criteria_are_told_apart():
     assert "numeric limit" in framework.BOUNDARY_RULES.lower()
 
 
+def test_p1_vs_p2_boundary_rule_exists():
+    """
+    The real comparison against Luca's 129 hand-coded rows for document 0007
+    found 18 priority disagreements between matched passages -- 14 of them
+    (78%) the same P1-vs-P2 confusion, in both directions, with no boundary
+    rule for this pair ever having existed. Grounded directly in the
+    framework's own real subcategories: P1's Species taxonomy is not knowing
+    what exists; P2's Morphological Taxonomic / Genetic and eDNA methods is
+    the identification technique itself being inadequate.
+    """
+    rules = " ".join(framework.BOUNDARY_RULES.lower().split())
+    assert "p1 vs p2" in rules
+    assert "species taxonomy" in rules
+    assert "genetic and edna methods" in rules
+    # The actual decision rule, not just the pair being mentioned.
+    assert "safer default" in rules
+
+
+def test_named_item_lists_are_told_to_extract_as_several_needs():
+    """
+    Even Claude — which found far more of Luca's 129 rows than Gemini did —
+    still missed passages structured as "Taxon A: ...", "Taxon B: ...", each
+    under one shared heading, treating the list as one point rather than N
+    candidate needs. Confirmed against the real document: this structure
+    repeats often enough (Microbes / Metazoan meiofauna / Foraminifera /
+    Sediment macrofauna, each its own paragraph) that it is worth a rule of
+    its own rather than relying on the general passage-boundary rule to
+    cover it.
+    """
+    system = " ".join(prompts.EXTRACTION_SYSTEM.lower().split())
+    assert "taxon a" in system and "taxon b" in system
+    assert "one per item" in system
+
+
 def test_classification_prompt_tells_the_model_which_table_a_passage_targets():
     """
     Needed for the "name the responsible body" rule to only apply where it

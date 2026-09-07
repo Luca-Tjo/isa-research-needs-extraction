@@ -291,6 +291,23 @@ Climate change within P4. Effects of climate change on deep-sea ecosystems go to
 P4, Climate change and deep-sea ecosystems. Climate change described as one
 stressor combining with mining goes to P4, Cumulative impacts.
 
+P1 vs P2 — the most common real confusion, seen most often on taxonomy,
+sampling coverage and eDNA passages. Ask what is actually missing: knowledge
+of the ecosystem itself, or a working method to study it. "Most species
+collected are undescribed" and "sampling has only covered the eastern part of
+the region, so the west is unknown" are both P1, Species taxonomy or
+Biodiversity — the missing thing is what exists or where, regardless of why
+it is missing. "Inconsistent sieve mesh sizes make comparing samples across
+studies unreliable" and "no reference barcode library exists to match eDNA
+reads to known species" are P2, Morphological Taxonomic or Genetic and eDNA
+methods — the missing thing is the tool or technique working well enough to
+produce an answer at all, independent of what that answer would be. The same
+word — "under-sampled" — appears on both sides of this line; what decides it
+is whether the sentence is complaining about the METHOD or reporting a gap IN
+WHAT IS KNOWN using whatever method exists. When genuinely unclear, P1 is the
+safer default: it is the broader category, and elevating a real knowledge gap
+to a methods complaint loses more than the reverse.
+
 P2 vs P3 scope. P2 covers methodologies for biodiversity assessment only. Any
 technology or method for a non-biodiversity purpose is P3.
 

@@ -113,6 +113,17 @@ actually moves to a different need. Do not merge two genuinely different
 needs into one quote just because they sit in adjacent sentences, and do not
 split a single need across several rows.
 
+A NAMED-ITEM LIST IS SEVERAL NEEDS, NOT ONE
+Documents built around synthesising several groups — findings organised as
+"Taxon A: ...", "Taxon B: ...", "Taxon C: ..." under one shared question or
+heading, or the equivalent for sites, regions, or methods — are not one point
+illustrated by several examples. Each named item is its OWN passage, with its
+own verbatim text, even though they share a heading and a paragraph structure
+and even though none of them individually looks like the most important
+sentence in the section. A gap statement in item C is not context for item A;
+finding all of them means treating the list as N candidate needs, one per
+item, not skimming the section for its single strongest sentence.
+
 A LINE STARTING "[TABLE DETECTED" MARKS A REAL TABLE
 The tool has already pulled a gridded table out of the page for you, columns
 separated by " | " so they read cleanly instead of being scrambled together.
