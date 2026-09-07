@@ -70,8 +70,24 @@ VERBATIM TEXT IS THE ONE THING YOU MUST NOT GET WRONG
 Copy the source text character for character. Do not paraphrase, summarise,
 correct spelling, expand abbreviations, fix grammar, or join separated sentences.
 Do not truncate mid-sentence. Every quote is checked against the source and
-flagged if it does not match. A shorter exact quote is always better than a
-longer approximate one.
+flagged if it does not match. Where being exact costs some length — quoting a
+whole sentence rather than a fragment of one — take the length; "shorter but
+exact" only ever means choosing the shorter of two OPTIONS THAT ARE BOTH
+EXACT, never trimming an accurate quote down for brevity's own sake.
+
+A QUOTE MUST STAND ON ITS OWN, WITHOUT THE NOTES COLUMN
+The researcher reading this later should be able to understand what a passage
+is about from the verbatim text alone, without also reading the Notes column
+to find out what it was even about. A sentence like "it has been estimated
+that further surveys would reveal considerably more" states a gap but names
+neither the site nor what kind of survey — if an earlier sentence in the same
+passage is what actually names those ("three vent fields have been mapped in
+the northern basin; further surveys would likely reveal more"), that earlier
+sentence is not background to trim away. It is the context the gap statement
+depends on to mean anything, and belongs in the SAME verbatim quote. When a
+gap statement's own sentence does not name what it is about, extend the quote
+backward to the sentence that does, rather than sending the bare statement and
+trusting the Notes column to supply what the quote left out.
 
 HEADINGS THAT SIGNAL PRIORITY
 If a passage sits under a heading the document itself designates as key or
@@ -80,11 +96,15 @@ as written in "key_heading". These passages carry more weight later. Documents
 use "knowledge gap" and "data gap" freely and those are exactly the sections
 worth finding.
 
-ONE PASSAGE PER DISTINCT POINT
-Two sentences in the same paragraph making the same point are one passage.
-Adjacent sentences making different points are separate passages. Do not merge
-a whole section into one enormous quote, and do not split a single point across
-several rows.
+ONE PASSAGE PER DISTINCT RESEARCH NEED, NOT PER SENTENCE
+The boundary is the need, not the sentence. A run of sentences that all serve
+one research need — the scene-setting facts, then the gap itself — is ONE
+passage even when only its last sentence states the gap outright; splitting
+the lead-in away as if it were unrelated is what strands the gap statement
+without the context it needs. Only start a new passage where the text
+actually moves to a different need. Do not merge two genuinely different
+needs into one quote just because they sit in adjacent sentences, and do not
+split a single need across several rows.
 
 A LINE STARTING "[TABLE DETECTED" MARKS A REAL TABLE
 The tool has already pulled a gridded table out of the page for you, columns
@@ -329,6 +349,15 @@ Notes, in this order of precedence:
 A note must say something the verbatim text does not already say as plainly.
 Restating the quote in different words is not a note — say why it matters, what
 it connects to, or what is missing from it, not what it already states.
+
+NEVER CITE A passage_id IN NOTES
+passage_id is this batch's own internal numbering, sent to you only so your
+answer can be matched back to the right passage — it means nothing outside
+this one request, and the researcher reading Notes later has no way to look
+one up. A row that reads "addresses the bathymetry gap (passage 15)" is
+useless to him beyond the words before the parenthesis; write only those
+words. When a coding needs to point at what it addresses, name it by its
+actual subject — "addresses the bathymetry gap" — and never by its number.
 
 MORE THAN ONE CATEGORY
 If a passage makes substantively distinct claims about more than one category,

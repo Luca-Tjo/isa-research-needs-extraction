@@ -324,6 +324,52 @@ def test_thresholds_boundary_rule_keeps_the_real_subcategory_available():
     assert "Cumulative impacts" in framework.BOUNDARY_RULES
 
 
+def test_extraction_prompt_no_longer_pushes_towards_the_shortest_quote():
+    """
+    Luca's second round of feedback on 0032: real gap statements were being
+    quoted as an isolated fragment, naming neither the site nor the subject,
+    because the prompt's own "a shorter exact quote is always better" line
+    was read as a general instruction to trim rather than as the narrower
+    exactness-over-length tradeoff it was meant to be.
+    """
+    assert "always better than a longer approximate one" not in prompts.EXTRACTION_SYSTEM, (
+        "the old unqualified preference for shorter quotes is exactly what caused the "
+        "context-stripping Luca reported — it must not still be telling the model this"
+    )
+    assert "stand on its own" in prompts.EXTRACTION_SYSTEM.lower()
+    assert "extend the quote" in prompts.EXTRACTION_SYSTEM.lower()
+
+
+def test_extraction_prompt_treats_the_research_need_as_the_passage_boundary():
+    """The old rule split at every sentence; a gap's own lead-in context must not be a separate passage."""
+    assert "per distinct research need" in prompts.EXTRACTION_SYSTEM.lower()
+    assert "not per sentence" in prompts.EXTRACTION_SYSTEM.lower()
+
+
+def test_notes_are_told_never_to_cite_an_internal_passage_id():
+    """
+    Luca's real question on Gap 6: "What does 'passage 27' mean here?" —
+    passage_id is shown to the model only so its answer can be matched back
+    to the right row; nothing had told it that number means nothing to a
+    person reading Notes afterwards, and it started citing it anyway.
+    """
+    system = prompts.build_classification_system()
+    assert "passage_id" in system
+    assert "never" in system.lower() and "cite" in system.lower()
+
+
+def test_thresholds_vs_criteria_are_told_apart():
+    """
+    Luca's real correction on Gap 20: coding a passage about the criteria
+    for evaluating a site's precautionary status as Environmental thresholds
+    and limits was "a bit of a stretch" — criteria for classifying something
+    is not the same as a numeric threshold, even though the document itself
+    sometimes calls both "criteria".
+    """
+    assert "not the same thing" in framework.BOUNDARY_RULES.lower()
+    assert "numeric limit" in framework.BOUNDARY_RULES.lower()
+
+
 def test_classification_prompt_tells_the_model_which_table_a_passage_targets():
     """
     Needed for the "name the responsible body" rule to only apply where it

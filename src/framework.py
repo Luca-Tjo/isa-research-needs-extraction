@@ -325,12 +325,24 @@ supports nothing narrower. Always write APEIs, never AEPIs.
 Thresholds. A threshold is usually a detail belonging to some other topic, not a
 topic of its own. Where the text mentions a threshold in service of a
 substantive point, code that substantive point and add a Notes line flagging the
-detail — "Thresholds are needed for evaluating and controlling the impacts of
-mining activities" is P4, Cumulative impacts, noted "Threshold on impact of
-mining activities". Only use Environmental thresholds and limits itself when
-establishing thresholds IS the passage's whole subject — "(q) Development of
-thresholds. The following thresholds, together with their indicators..." is P8,
-Environmental thresholds and limits, with no further topic to reassign it to.\
+detail — a passage saying thresholds are needed to evaluate and control mining
+impacts is P4, Cumulative impacts, noted "Threshold on impact of mining
+activities". Only use Environmental thresholds and limits itself when
+establishing a genuine THRESHOLD — a numeric limit or trigger value — IS the
+passage's whole subject, with nothing else being the point of the passage and
+so no other topic to reassign it to.
+
+Thresholds vs criteria. These are not the same thing, and "criteria" is not a
+softer way of saying "thresholds". A threshold is a numeric limit or trigger
+value. Criteria for evaluating or classifying something — whether a site
+qualifies for a protected designation, whether a habitat counts as sensitive —
+are a qualitative, administrative determination, not a quantity, even when the
+text calls them "criteria" the same way it might describe a threshold. A
+passage about developing criteria to decide whether a site qualifies for some
+protective status names no quantity at all and is not Environmental
+thresholds and limits — code it under whatever the underlying determination
+is really about (APEIs effectiveness and management, most often), not under
+thresholds merely because the word "criteria" appears in both.\
 """
 
 
