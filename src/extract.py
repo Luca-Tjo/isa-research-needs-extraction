@@ -17,7 +17,7 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 
 import config
 from src import db, dedupe, framework, prompts, validate
-from src.chunker import Chunk
+from src.chunker import Chunk, count_lettered_clauses
 from src.providers.base import Provider, ProviderError
 
 log = logging.getLogger(__name__)
@@ -224,18 +224,29 @@ def run_extraction(
     """
     total_found = 0
     total_unverified = 0
+    total_lettered_clauses = 0
     done_count = 0
     failed_chunks: list[int] = []
     truncated_chunks: list[int] = []
 
     def handle_result(chunk: Chunk, records: list[dict], result_or_error) -> None:
-        nonlocal total_found, total_unverified, done_count
+        nonlocal total_found, total_unverified, total_lettered_clauses, done_count
         for record in records:
             record["run_id"] = run_id
         db.insert_passages(records)
 
         total_found += len(records)
         total_unverified += sum(1 for r in records if not r["verbatim_verified"])
+        # A rough structural count, not a claim that this many research needs
+        # exist — most documents legitimately mix real gaps with vision
+        # statements, legal citations and guiding principles that extract
+        # nothing. Reported unconditionally rather than turned into a
+        # pass/fail verdict on some threshold: after finding a chunk with 70
+        # of these that returned only 23 passages, silently, on a run marked
+        # "done", the honest thing is to surface the raw number and let the
+        # researcher judge it, not to invent an unproven cutoff for what
+        # counts as suspicious.
+        total_lettered_clauses += count_lettered_clauses(chunk.text)
         done_count += 1
 
         # A chunk that produced nothing because the call failed, and one that
@@ -291,4 +302,5 @@ def run_extraction(
         "failed_chunks": sorted(failed_chunks),
         "truncated_chunks": sorted(truncated_chunks),
         "chunks_total": len(chunks),
+        "lettered_clauses": total_lettered_clauses,
     }

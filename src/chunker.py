@@ -8,10 +8,35 @@ step in stage 2 clears up.
 Nothing here talks to an LLM or to the network.
 """
 
+import re
 from dataclasses import dataclass
 
 import config
 from src.pdf_extract import Page
+
+# A lettered sub-clause -- "(a) ...", "(b) ..." -- as a UN/ISA document
+# actually renders it: its own line, a single lowercase letter in
+# parentheses, then the clause. Anchored to the start of a line rather than
+# matched anywhere so an incidental "(a)" inside running prose (a citation,
+# an aside) is not counted as a list item it never was.
+_LETTERED_CLAUSE = re.compile(r"(?:^|\n)\s*\([a-z]\)\s")
+
+
+def count_lettered_clauses(text: str) -> int:
+    """
+    How many "(a) ...", "(b) ..." list items sit in a chunk's raw text.
+
+    Not a passage count and not a claim that every one of these is a real
+    research need -- most documents mix genuine multi-part objectives with
+    vision statements and other prose that legitimately extracts nothing.
+    This exists purely as a cheap structural signal: a chunk with a great
+    many lettered clauses and very few extracted passages is worth a second
+    look, the same way a chunk that failed outright already is. See
+    extract.py's low_coverage_chunks and pipeline.py's _loss_warning, built
+    after a chunk with 29 real lettered items returned only 10 passages,
+    silently, with a status of "done".
+    """
+    return len(_LETTERED_CLAUSE.findall(text))
 
 
 @dataclass

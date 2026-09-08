@@ -309,4 +309,20 @@ def _completion_message(page_summary: dict, extraction_summary: dict, classifica
     # than the count, which would misleadingly read "1 other info rows".
     if extraction_summary["other_info_written"]:
         parts.append("document summary written")
+
+    # Not a verdict — a raw count, shown whenever it is large enough to be
+    # worth a glance. "(a) ...; (b) ...; (c) ...;" list items are a rough
+    # structural signal, not a promise that this many research needs exist:
+    # most documents mix real gaps with vision statements, legal citations
+    # and guiding principles that legitimately extract nothing. Reported
+    # unconditionally rather than turned into a pass/fail check on some
+    # threshold, because the real case this exists for -- a document with 70
+    # of these that returned only 23 passages, on a run marked "done" with no
+    # warning anywhere -- is exactly the kind of thing no invented cutoff
+    # could be trusted to catch reliably. Below 8, a couple of legal
+    # citations in an otherwise ordinary document are not worth mentioning.
+    lettered = extraction_summary.get("lettered_clauses", 0)
+    if lettered >= 8:
+        parts.append(f"~{lettered} lettered list items (a)/(b)/(c) in the source text, for reference")
+
     return "; ".join(parts)
