@@ -176,6 +176,22 @@ context for item A; finding all of them means treating the list as N
 candidate needs, one per item, not skimming the section for its single
 strongest sentence.
 
+A LETTERED LIST — "(a) ...; (b) ...; (c) ...;" — GETS THE SAME TREATMENT
+This is the more common case, and the one most likely to be shortchanged: one
+introductory sentence ("The objectives are to:") followed by several lettered
+clauses. Every one of (a), (b), (c) and onward is its own candidate passage,
+checked on its own merits, exactly like a named item in the rule above — not
+skimmed for whichever clause reads most like a finding. A real document had
+eight of these lists back to back — Goals, then Strategic aims, then three
+separate Objectives lists, then two Management-objectives lists, then a
+seven-item list of what a commission should consider — and coverage dropped
+sharply after the first two: entire four- and three-item lists were skipped
+outright while structurally identical neighbouring lists were read in full.
+Treat every lettered list in the chunk as its own exhaustive task, independent
+of how many came before it or how similar they look — the fifth list in a row
+deserves the same clause-by-clause reading as the first, not a lighter pass
+because the pattern is by then familiar.
+
 A LINE STARTING "[TABLE DETECTED" MARKS A REAL TABLE
 The tool has already pulled a gridded table out of the page for you, columns
 separated by " | " so they read cleanly instead of being scrambled together.

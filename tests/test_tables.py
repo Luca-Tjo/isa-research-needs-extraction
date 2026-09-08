@@ -496,6 +496,25 @@ def test_a_paragraphs_own_proposal_is_not_dropped_after_its_need_statement():
     assert "silently dropping the proposal" in system
 
 
+def test_lettered_subclause_lists_get_the_same_exhaustive_treatment():
+    """
+    Checked against document 0002, the original 2011 CCZ REMP: sections 37
+    and 38 -- both lettered "(a) ...; (b) ...; (c) ..." lists -- were read
+    well, but the very next two structurally identical lists (sections 39
+    and 40) were skipped entirely, and a sixth-item list (41) caught only
+    one of six. 15 of roughly 29 concrete lettered items across the document
+    were never extracted in any form. Different from the named-item-list
+    rule above: this document's lists have no repeated name at the start of
+    each item, just a letter, embedded in one introductory sentence -- the
+    single most common way UN/ISA documents present multi-part content, and
+    a pattern the earlier rule did not explicitly cover.
+    """
+    normalized = " ".join(prompts.EXTRACTION_SYSTEM.lower().split())
+    assert "a lettered list" in normalized
+    assert "(a) ...; (b) ...; (c) ...;" in prompts.EXTRACTION_SYSTEM
+    assert "independent of how many came before it" in normalized
+
+
 def test_named_item_lists_are_told_to_extract_as_several_needs():
     """
     Even Claude — which found far more of Luca's 129 rows than Gemini did —
