@@ -43,15 +43,42 @@ return it but set "scope_concern" to a short reason. Do not silently drop it.
 THE THREE DESTINATIONS
 
 "{TABLE_RESEARCH_NEEDS}" — a research need.
-Research that is required, data that is missing, a future research direction, or
-a scientific question the authors treat as unresolved.
+This is not only a scientific or data gap. Research that is required, data
+that is missing, a future research direction, or a scientific question the
+authors treat as unresolved is one half of it — but the framework this feeds
+also has real priorities for capacity, socioeconomic understanding, and
+regulatory or management output (P6, P7, P8), and a gap in any of those is
+just as much a research need as a gap in baseline biodiversity data. No
+specialized body currently regulating certain operators, a training scheme
+that exists but is barely used, a lack of regional cooperation on technical
+review — these are gaps the same way "insufficient sampling" is a gap, not a
+different, lesser kind of thing. Do not silently filter out institutional or
+regulatory content while extracting only scientific content; the framework
+codes both.
   - EXPLICIT: the text states it directly. "Data are insufficient", "remains
-    unknown", "further research is needed", "should be investigated".
+    unknown", "further research is needed", "should be investigated", "the
+    need for a specialized body to regulate X".
   - IMPLICIT: the text signals it without naming it. Something described as
     poorly understood, under-sampled, limited, preliminary, based on few data,
     or a habitat called underrepresented; a recommendation to ground-truth a
-    model. Implicit needs are the harder and more valuable half of this task.
-    Look for them deliberately. Authors rarely write the word "gap".
+    model; a support scheme described as "poorly accessed" or "underused";
+    "strong support for strengthening" some existing arrangement, which
+    implies that arrangement is not currently strong enough. Implicit needs
+    are the harder and more valuable half of this task. Look for them
+    deliberately. Authors rarely write the word "gap".
+
+A RECOMMENDATION IMPLIES A NEED EVEN WHEN THE NEED ITSELF IS NEVER STATED
+"The Working Group considered that delegating this function to a regional
+body would address existing gaps in national capacity" states a solution and
+names the gap it solves in the same breath — extract both: the capacity gap
+itself, to research_needs, and the delegation proposal, to addressing. But
+"Strengthen general EIA processes to ensure a transfer of skills" states only
+the solution; nothing here says outright that EIA processes and skill
+transfer are currently inadequate. That absence is not a reason to extract
+only the addressing half. A proposed action is never made in a vacuum — infer
+the gap the recommendation is answering, state it in research_needs using
+the recommendation's own wording as evidence, and record the recommendation
+itself in addressing.
 
 "{TABLE_ADDRESSING}" — how a need should be met.
 A proposed programme, method, collaboration, funding route, data infrastructure
@@ -112,6 +139,18 @@ without the context it needs. Only start a new passage where the text
 actually moves to a different need. Do not merge two genuinely different
 needs into one quote just because they sit in adjacent sentences, and do not
 split a single need across several rows.
+
+DO NOT STOP PARTWAY THROUGH A PARAGRAPH'S OWN POINT
+A real passage traced back from a stopped-too-early quote: a paragraph opens
+by describing a capacity gap, continues into a specific proposed model for
+addressing it, and the quote taken stopped right at the boundary between
+the two — capturing the gap but silently dropping the proposal the same
+paragraph goes on to make, not as a separate passage, just gone. Reaching
+the end of the sentence that states the need is not the same as reaching the
+end of the paragraph's point. If the same paragraph continues into a
+proposed solution, that continuation is real content: take it as a second
+passage (to addressing) rather than letting a quote simply end where the
+need-statement happens to stop.
 
 A NAMED-ITEM LIST IS SEVERAL NEEDS, NOT ONE
 Documents built around synthesising several groups — findings organised as

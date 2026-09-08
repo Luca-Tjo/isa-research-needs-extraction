@@ -406,6 +406,37 @@ def test_p1_vs_p2_boundary_rule_exists():
     assert "safer default" in rules
 
 
+def test_institutional_and_regulatory_gaps_are_not_filtered_out_as_non_scientific():
+    """
+    Checked against document 0009's real 17 hand-coded rows: 7 were never
+    extracted in any form, and every one was about institutional or
+    regulatory-body design (a specialized regulator, delegating authority to
+    a regional body, an underused capacity-building fund, regional
+    cooperation). The old research_needs definition was worded entirely in
+    scientific/data terms even though the framework it feeds has real
+    priorities (P6, P7, P8) for exactly this content -- the extraction
+    filter was narrower than the framework it feeds.
+    """
+    system = " ".join(prompts.EXTRACTION_SYSTEM.lower().split())
+    assert "not only a scientific or data gap" in system
+    assert "p6" in system and "p7" in system and "p8" in system
+    assert "a recommendation implies a need" in system
+
+
+def test_a_paragraphs_own_proposal_is_not_dropped_after_its_need_statement():
+    """
+    A real truncation found on the same document: two quotes -- Luca's and
+    the tool's -- started identically, word for word, but the tool's stopped
+    three sentences in while Luca's continued into a specific proposed
+    solution (a "dual EIA system" with regional outsourcing) that the tool's
+    quote never captured anywhere, in any table. Not a boundary
+    misclassification -- the content was simply gone.
+    """
+    system = " ".join(prompts.EXTRACTION_SYSTEM.lower().split())
+    assert "do not stop partway through a paragraph" in system
+    assert "silently dropping the proposal" in system
+
+
 def test_named_item_lists_are_told_to_extract_as_several_needs():
     """
     Even Claude — which found far more of Luca's 129 rows than Gemini did —
