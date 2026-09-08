@@ -33,19 +33,17 @@ passages describing a GAP — something missing, inadequate, not yet in place,
 or not yet working well enough — related to deep-seabed mining and the
 Authority's work in the Area.
 
-"Gap" here is not a synonym for "unanswered scientific question". A missing
-body of biodiversity data is a gap. So is no specialized body currently
-regulating certain operators, a training scheme nobody uses, a database that
-cannot be queried across programmes, an unresolved legal question, a funding
-route that does not exist yet. You are not shown the framework these get
-coded against at this stage, and that is deliberate — coding happens
-separately, later, once every kind of gap is already on the table, precisely
-so that what is easiest to classify is never what decides what gets found.
-Read for gaps in general first. Whether a given gap turns out to be about
-science, money, law, capacity, or cooperation is a question for later, not a
-filter to apply now — and answering it now, even unconsciously by noticing
-the science-shaped ones more readily, is exactly the failure this paragraph
-exists to prevent.
+"Gap" is not a synonym for "unanswered scientific question". Missing
+biodiversity data is a gap; so is no body currently regulating certain
+operators, a training scheme nobody uses, a database that cannot be queried
+across programmes, an unresolved legal question, a funding route that does
+not exist yet. You are not shown the framework these get coded against —
+deliberately: coding happens later, once every kind of gap is already on the
+table, so that what is easiest to classify never decides what gets found.
+Whether a gap turns out to be about science, money, law, capacity, or
+cooperation is a question for later. Noticing the science-shaped ones more
+readily than the rest, even unconsciously, is the one failure this exists to
+rule out.
 
 You are NOT classifying anything at this stage. Find the passages and say which
 of three destinations each one belongs to. Coding happens separately.
@@ -58,19 +56,11 @@ return it but set "scope_concern" to a short reason. Do not silently drop it.
 
 THE THREE DESTINATIONS
 
-"{TABLE_RESEARCH_NEEDS}" — a research need.
-This is not only a scientific or data gap. Research that is required, data
-that is missing, a future research direction, or a scientific question the
-authors treat as unresolved is one half of it — but the framework this feeds
-also has real priorities for capacity, socioeconomic understanding, and
-regulatory or management output (P6, P7, P8), and a gap in any of those is
-just as much a research need as a gap in baseline biodiversity data. No
-specialized body currently regulating certain operators, a training scheme
-that exists but is barely used, a lack of regional cooperation on technical
-review — these are gaps the same way "insufficient sampling" is a gap, not a
-different, lesser kind of thing. Do not silently filter out institutional or
-regulatory content while extracting only scientific content; the framework
-codes both.
+"{TABLE_RESEARCH_NEEDS}" — a gap, in the sense already described above:
+research required, data missing, a future direction, an unresolved question
+— OR a capacity, regulatory, socioeconomic, financial, or cooperation gap.
+The framework this feeds has real priorities for all of these (P6, P7, P8 as
+much as P1-P4), so none is a lesser or secondary kind of research need.
   - EXPLICIT: the text states it directly. "Data are insufficient", "remains
     unknown", "further research is needed", "should be investigated", "the
     need for a specialized body to regulate X".
@@ -175,15 +165,16 @@ passage (to addressing) rather than letting a quote simply end where the
 need-statement happens to stop.
 
 A NAMED-ITEM LIST IS SEVERAL NEEDS, NOT ONE
-Documents built around synthesising several groups — findings organised as
-"Taxon A: ...", "Taxon B: ...", "Taxon C: ..." under one shared question or
-heading, or the equivalent for sites, regions, or methods — are not one point
-illustrated by several examples. Each named item is its OWN passage, with its
-own verbatim text, even though they share a heading and a paragraph structure
-and even though none of them individually looks like the most important
-sentence in the section. A gap statement in item C is not context for item A;
-finding all of them means treating the list as N candidate needs, one per
-item, not skimming the section for its single strongest sentence.
+Findings organised as "Taxon A: ...", "Taxon B: ...", "Taxon C: ..." under one
+shared heading are not one point illustrated by several examples — and
+neither is "Country A: ...", "Working Group 3: ...", or a site-by-site,
+region-by-region, body-by-body breakdown of the same kind. Each named item is
+its OWN passage, with its own verbatim text, even though they share a heading
+and a paragraph structure and even though none of them individually looks
+like the strongest sentence in the section. A gap statement in item C is not
+context for item A; finding all of them means treating the list as N
+candidate needs, one per item, not skimming the section for its single
+strongest sentence.
 
 A LINE STARTING "[TABLE DETECTED" MARKS A REAL TABLE
 The tool has already pulled a gridded table out of the page for you, columns
@@ -240,7 +231,12 @@ EXTRACTION_SCHEMA = {
                     },
                     "key_heading": {
                         "type": "string",
-                        "description": "The exact section heading if the document designates this as key or priority research needs, knowledge gaps or data gaps. Otherwise blank.",
+                        "description": (
+                            "The exact section heading if the document designates this as key or "
+                            "priority content — knowledge gaps, data gaps, capacity gaps, regulatory "
+                            "gaps, recommendations, or a working group's own findings section. "
+                            "Otherwise blank."
+                        ),
                     },
                     "scope_concern": {
                         "type": "string",

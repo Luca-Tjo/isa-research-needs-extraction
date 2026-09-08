@@ -437,6 +437,18 @@ def test_extraction_leads_with_gaps_in_general_not_with_research():
     assert "not a synonym for" in normalized
 
 
+def test_the_schema_field_description_matches_the_broadened_heading_prose():
+    """
+    key_heading's own JSON schema description -- sent to the model as part
+    of the response schema, not only read as prose -- still said "knowledge
+    gaps or data gaps" after the prose section above it was already
+    broadened. A second, easy-to-miss copy of the exact same bias; the
+    schema is a real, separate place a narrow definition can hide.
+    """
+    desc = prompts.EXTRACTION_SCHEMA["properties"]["passages"]["items"]["properties"]["key_heading"]["description"].lower()
+    assert "capacity gaps" in desc and "regulatory gaps" in desc
+
+
 def test_heading_signals_are_not_limited_to_scientific_phrasing():
     """
     "Documents use 'knowledge gap' and 'data gap' freely" named only
@@ -458,12 +470,16 @@ def test_institutional_and_regulatory_gaps_are_not_filtered_out_as_non_scientifi
     cooperation). The old research_needs definition was worded entirely in
     scientific/data terms even though the framework it feeds has real
     priorities (P6, P7, P8) for exactly this content -- the extraction
-    filter was narrower than the framework it feeds.
+    filter was narrower than the framework it feeds. The specific phrase
+    this first carried moved into the opening paragraph on a later tightening
+    pass (see test_extraction_leads_with_gaps_in_general_not_with_research)
+    -- this checks the destination definition itself still names all three,
+    not just that the point is made somewhere.
     """
     system = " ".join(prompts.EXTRACTION_SYSTEM.lower().split())
-    assert "not only a scientific or data gap" in system
     assert "p6" in system and "p7" in system and "p8" in system
     assert "a recommendation implies a need" in system
+    assert "capacity, regulatory, socioeconomic, financial, or cooperation gap" in system
 
 
 def test_a_paragraphs_own_proposal_is_not_dropped_after_its_need_statement():
@@ -489,10 +505,14 @@ def test_named_item_lists_are_told_to_extract_as_several_needs():
     repeats often enough (Microbes / Metazoan meiofauna / Foraminifera /
     Sediment macrofauna, each its own paragraph) that it is worth a rule of
     its own rather than relying on the general passage-boundary rule to
-    cover it.
+    cover it. Broadened on the bias-tightening pass to name the institutional
+    equivalent explicitly (country-by-country, working-group-by-working-group)
+    rather than leave it to a generic "or the equivalent" clause a model
+    reading for scientific content by default could pass over.
     """
     system = " ".join(prompts.EXTRACTION_SYSTEM.lower().split())
     assert "taxon a" in system and "taxon b" in system
+    assert "country a" in system and "working group 3" in system
     assert "one per item" in system
 
 
