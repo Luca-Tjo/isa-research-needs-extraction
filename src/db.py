@@ -607,9 +607,24 @@ def _insert_rows(table: str, records: list[dict]) -> int:
 
 def fetch_rows(table: str, doc_id: Optional[str] = None) -> list[dict]:
     """
-    Every row in a tab, newest first, for the grid.
+    Every row in a tab, in the order the document itself reads, for the grid.
 
-    Newest first because the rows just extracted are the ones being reviewed.
+    Was "newest first" (row_id DESC) — insertion order, which tracks neither
+    the page a passage came from nor the order pages were read in.
+    Classification runs in batches that are not strictly page-sequential, and
+    a passage split across categories inserts its rows together regardless of
+    where either coding landed, so a page 5 row could easily insert before a
+    page 3 row and then sit above it forever. Luca, directly: a verbatim text
+    from page 3 should not be below one from page 5. Ordering by page_start
+    is what actually guarantees that; row_id only ever guaranteed it by
+    accident, when it happened to.
+
+    Grouped by document first (doc_id) so two documents' rows are never
+    interleaved with each other when every document is shown at once, then by
+    page. row_id is still the final tiebreaker, purely so two rows that share
+    a page — most often a passage coded to more than one category — come
+    back in a stable, repeatable order rather than however SQLite happens to
+    have stored them.
     """
     if table not in (*CODED_TABLES, TABLE_OTHER_INFO):
         raise ValueError(f"Unknown table: {table}")
@@ -619,9 +634,13 @@ def fetch_rows(table: str, doc_id: Optional[str] = None) -> list[dict]:
     if doc_id:
         query += " WHERE doc_id = ?"
         params = (normalise_doc_id(doc_id),)
-    # other_info has no row_id — it is keyed by doc_id, one row each, and
-    # created_at DESC gives the same "most recently produced first" order.
-    query += " ORDER BY created_at DESC" if table == TABLE_OTHER_INFO else " ORDER BY row_id DESC"
+    # other_info has no page — it is one synthesized row per document, not a
+    # passage traceable to a single page, so "as it reads" does not apply to
+    # it the way it does to the coded tables.
+    if table == TABLE_OTHER_INFO:
+        query += " ORDER BY created_at DESC"
+    else:
+        query += " ORDER BY doc_id ASC, page_start ASC, row_id ASC"
 
     with connect() as conn:
         rows = conn.execute(query, params).fetchall()
