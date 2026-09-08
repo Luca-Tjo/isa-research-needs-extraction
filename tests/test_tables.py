@@ -406,6 +406,49 @@ def test_p1_vs_p2_boundary_rule_exists():
     assert "safer default" in rules
 
 
+def test_extraction_never_sees_the_priority_framework():
+    """
+    Luca's real concern, stated directly: extraction must find gaps in
+    general before any coding judgment narrows what gets found, or whatever
+    is easiest to classify quietly becomes the definition of what a gap is.
+    This is the architectural half of that -- confirmed, not assumed:
+    _framework_block() (the P1-P8 definitions) is only ever included in
+    build_classification_system, never in EXTRACTION_SYSTEM. The model doing
+    extraction has no access to the coding scheme at all.
+    """
+    for priority_name in ("Advancing scientific knowledge", "Standardizing and innovating"):
+        assert priority_name not in prompts.EXTRACTION_SYSTEM
+    # A more general check that nothing framework-shaped leaked in.
+    system_source = prompts.build_extraction_prompt.__globals__["EXTRACTION_SYSTEM"]
+    assert "PRIORITY 1" not in system_source and "PRIORITY 8" not in system_source
+
+
+def test_extraction_leads_with_gaps_in_general_not_with_research():
+    """
+    The narrower, real remainder of the same concern: even with the
+    framework genuinely absent, the prompt's own opening WORDING led with
+    "deep-seabed mining research" as the first idea the model reads --
+    priming a scientific reading of "gap" before any of the later,
+    institution-specific examples ever arrive. The opening now leads with
+    "gap" in the fully general sense instead.
+    """
+    normalized = " ".join(prompts.EXTRACTION_SYSTEM.lower().split())
+    assert normalized.startswith("you are reading international seabed authority documents and pulling out passages describing a gap")
+    assert "not a synonym for" in normalized
+
+
+def test_heading_signals_are_not_limited_to_scientific_phrasing():
+    """
+    "Documents use 'knowledge gap' and 'data gap' freely" named only
+    scientific-flavoured heading language, with nothing telling the model
+    that a "Recommendations" or "Capacity gaps" heading in a governance
+    document signals the same kind of worth-finding section.
+    """
+    normalized = " ".join(prompts.EXTRACTION_SYSTEM.lower().split())
+    assert "capacity gaps" in normalized
+    assert "not only the two scientific-sounding phrases" in normalized
+
+
 def test_institutional_and_regulatory_gaps_are_not_filtered_out_as_non_scientific():
     """
     Checked against document 0009's real 17 hand-coded rows: 7 were never

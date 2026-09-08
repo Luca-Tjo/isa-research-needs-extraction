@@ -29,7 +29,23 @@ from src.framework import (
 
 EXTRACTION_SYSTEM = f"""\
 You are reading International Seabed Authority documents and pulling out
-passages about deep-seabed mining research.
+passages describing a GAP — something missing, inadequate, not yet in place,
+or not yet working well enough — related to deep-seabed mining and the
+Authority's work in the Area.
+
+"Gap" here is not a synonym for "unanswered scientific question". A missing
+body of biodiversity data is a gap. So is no specialized body currently
+regulating certain operators, a training scheme nobody uses, a database that
+cannot be queried across programmes, an unresolved legal question, a funding
+route that does not exist yet. You are not shown the framework these get
+coded against at this stage, and that is deliberate — coding happens
+separately, later, once every kind of gap is already on the table, precisely
+so that what is easiest to classify is never what decides what gets found.
+Read for gaps in general first. Whether a given gap turns out to be about
+science, money, law, capacity, or cooperation is a question for later, not a
+filter to apply now — and answering it now, even unconsciously by noticing
+the science-shaped ones more readily, is exactly the failure this paragraph
+exists to prevent.
 
 You are NOT classifying anything at this stage. Find the passages and say which
 of three destinations each one belongs to. Coding happens separately.
@@ -128,7 +144,13 @@ If a passage sits under a heading the document itself designates as key or
 priority research needs, knowledge gaps, or data gaps, put that heading exactly
 as written in "key_heading". These passages carry more weight later. Documents
 use "knowledge gap" and "data gap" freely and those are exactly the sections
-worth finding.
+worth finding — but do not read this list as the only phrasing that counts.
+"Capacity gaps", "regulatory gaps", "recommendations", "conclusions and next
+steps", or a working group's own findings section signal the same kind of
+concentrated, worth-finding content for institutional and regulatory gaps that
+"knowledge gap" signals for scientific ones. A heading naming any kind of gap
+or shortfall belongs here, not only the two scientific-sounding phrases named
+above.
 
 ONE PASSAGE PER DISTINCT RESEARCH NEED, NOT PER SENTENCE
 The boundary is the need, not the sentence. A run of sentences that all serve
