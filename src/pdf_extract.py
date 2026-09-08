@@ -244,7 +244,19 @@ def _render_table_text(table) -> str:
     return _render_rows_as_text(table.extract())
 
 
-def _find_table_region(page, min_segments: int = 3) -> tuple[float, list[float]] | None:
+# How tall a genuine wrapped header row can plausibly be, versus two rules
+# that bracket an entire small table rather than one row of it. Set well
+# clear of both real measurements this was checked against: 32.6 points on
+# the document the header/data pattern was built for, 144.1 points on the
+# cover-page metadata table that turned out to be bracketed top-to-bottom by
+# the same kind of rule and got its own page's prose swept in as "data"
+# because of it.
+_MAX_HEADER_ROW_HEIGHT = 60.0
+
+
+def _find_table_region(
+    page, min_segments: int = 3
+) -> tuple[float, float | None, list[float]] | None:
     """
     Find a table's column layout from its header's segmented rule line, when
     the table itself has no ruling pdfplumber's own table finder can use.
@@ -271,12 +283,29 @@ def _find_table_region(page, min_segments: int = 3) -> tuple[float, list[float]]
     row below, on the working assumption that a table's columns do not move
     partway down the page.
 
-    Returns (data_top, column_boundaries) for the first qualifying pair of
-    bands found — the header sits between them, and the data starts right
-    after the second — or None if no such structure is on this page.
+    Returns (data_top, data_bottom, column_boundaries) for the first
+    qualifying pair of bands found — the header sits between them, and the
+    data starts right after the second. data_bottom is a third band's own
+    top, if a third one exists close enough to plausibly close the table;
+    None means nothing bounds the data except the bottom of the page. Returns
+    None outright if no such structure is on this page.
     `min_segments` of 3 rules out an ordinary two-segment underline (a title
     rule broken only by, say, a page-number gutter) being mistaken for a
     multi-column table header.
+
+    The gap between the two bands has to be checked, not just their count.
+    Traced to a real, active-corruption case: a cover-page metadata block
+    (session number, agenda item, date, title) is ALSO bracketed by two
+    qualifying segmented rules, at 64.8 and 208.9 — a 144-point gap, because
+    those two rules bracket the whole small table, not a header row sitting
+    above its own data. Treating band two as "data starts here, continuing
+    to the bottom of the page" swept the entire rest of the page — a normal
+    single-column paragraph — into six columns, and _merge_wrapped_lines
+    then folded most of it into one unreadable row. The real header/data
+    pair this function exists for has a small gap: 32.6 points on the
+    document that motivated it, one wrapped header row's height. A gap this
+    much larger is not a header — it is the table's own closing rule, and
+    everything past it is not the table's data at all.
     """
     thin_wide = [r for r in page.rects if (r["bottom"] - r["top"]) < 2 and (r["x1"] - r["x0"]) > 5]
     by_y: dict[float, list[dict]] = {}
@@ -294,14 +323,28 @@ def _find_table_region(page, min_segments: int = 3) -> tuple[float, list[float]]
     if len(bands) < 2:
         return None
 
-    (_, header_boundaries), (data_top, _) = bands[0], bands[1]
+    (header_top, header_boundaries), (data_top, _) = bands[0], bands[1]
+    if data_top - header_top > _MAX_HEADER_ROW_HEIGHT:
+        return None
+
+    # A third band, when one exists, is the closer and safer place to stop
+    # than the bottom of the page — found on the very next page of the same
+    # document that produced the fix above: four bands, not two, and the
+    # third sat only 24.6 points after the second. Everything past it was a
+    # section heading and two ordinary paragraphs, swept in as table data
+    # for exactly the same reason — nothing was bounding the sweep except
+    # "the page ends here". Where no third band exists (the real annex
+    # table this function was built for has none), data_bottom stays None
+    # and the sweep still runs to the bottom of the page, unchanged.
+    data_bottom = bands[2][0] if len(bands) >= 3 else None
+
     # The outer edges are widened to the page's own edges rather than left at
     # the header's own first/last segment edge, so a data-row word that runs
     # slightly wider than the header text above it — a long agency name, a
     # wrapped line — still lands in the right column instead of being lost
     # off the end of the known range.
     boundaries = [0.0] + header_boundaries[1:-1] + [page.width]
-    return data_top, boundaries
+    return data_top, data_bottom, boundaries
 
 
 def _merge_wrapped_lines(visual_rows: list[list[str]], anchor_column: int = 0) -> list[list[str]]:
@@ -361,12 +404,22 @@ def _merge_wrapped_lines(visual_rows: list[list[str]], anchor_column: int = 0) -
     return rows
 
 
-def _table_from_column_boundaries(page, data_top: float, boundaries: list[float]) -> list[list[str]]:
+def _table_from_column_boundaries(
+    page, data_top: float, boundaries: list[float], data_bottom: float | None = None
+) -> list[list[str]]:
     """
     Bucket every word below a table's header into the header's own columns,
     then fold wrapped lines back into logical rows — see _merge_wrapped_lines.
+
+    data_bottom, when given, stops the sweep there instead of at the bottom
+    of the page — see _find_table_region for why an unbounded sweep is not
+    safe to assume just because no closer bound was found.
     """
-    words = [w for w in page.extract_words() if w["top"] >= data_top]
+    words = [
+        w
+        for w in page.extract_words()
+        if w["top"] >= data_top and (data_bottom is None or w["top"] < data_bottom)
+    ]
     visual_rows: list[list[str]] = []
     for row in _cluster_rows(words):
         cells = ["" for _ in range(len(boundaries) - 1)]
@@ -451,10 +504,20 @@ def extract_page_text(page) -> str:
 
     region = _find_table_region(page)
     if region is not None:
-        data_top, boundaries = region
-        rest_of_page = page.filter(lambda obj: obj["top"] < data_top)
+        data_top, data_bottom, boundaries = region
+        # Everything before the table is prose, and — when a data_bottom was
+        # found — so is everything after it. Excluding only "before" and
+        # assuming the table runs the rest of the page was fine when that
+        # assumption held; once it does not, whatever comes after data_bottom
+        # would otherwise be inside neither the table nor this "rest of page"
+        # text, and would simply be dropped from the output.
+        rest_of_page = page.filter(
+            lambda obj: obj["top"] < data_top or (data_bottom is not None and obj["top"] >= data_bottom)
+        )
         prose_text = _extract_prose_text(rest_of_page, page.width)
-        table_text = _render_rows_as_text(_table_from_column_boundaries(page, data_top, boundaries))
+        table_text = _render_rows_as_text(
+            _table_from_column_boundaries(page, data_top, boundaries, data_bottom)
+        )
         return "\n\n".join([prose_text, table_text]).strip()
 
     return _extract_prose_text(page, page.width)

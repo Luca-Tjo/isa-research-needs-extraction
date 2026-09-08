@@ -138,6 +138,79 @@ ET
     path.write_bytes(bytes(out))
 
 
+def _write_minimal_pdf(path: Path, content: bytes) -> None:
+    """The same hand-assembled single-page PDF shell every fixture in this file needs, factored out."""
+    objs = [
+        (1, b"<< /Type /Catalog /Pages 2 0 R >>"),
+        (2, b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>"),
+        (3, b"<< /Type /Page /Parent 2 0 R /Resources << /Font << /F1 4 0 R >> >> "
+            b"/MediaBox [0 0 612 792] /Contents 5 0 R >>"),
+        (4, b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>"),
+        (5, b"<< /Length " + str(len(content)).encode() + b" >>\nstream\n" + content + b"\nendstream"),
+    ]
+    out = bytearray(b"%PDF-1.4\n")
+    offsets = {}
+    for num, body in objs:
+        offsets[num] = len(out)
+        out += f"{num} 0 obj\n".encode() + body + b"\nendobj\n"
+    xref_start = len(out)
+    n = len(objs) + 1
+    out += f"xref\n0 {n}\n".encode() + b"0000000000 65535 f \n"
+    for num in range(1, n):
+        out += f"{offsets[num]:010d} 00000 n \n".encode()
+    out += f"trailer\n<< /Size {n} /Root 1 0 R >>\nstartxref\n{xref_start}\n%%EOF".encode()
+    path.write_bytes(bytes(out))
+
+
+def _make_bracketed_metadata_block_pdf(path: Path) -> None:
+    """
+    The exact shape of the real corruption on document 0001: two qualifying
+    3-segment rules with a 100-point gap between them (real document: 144
+    points) bracketing a small metadata block, followed immediately by an
+    ordinary paragraph. Before the fix, _find_table_region treated the
+    second rule as "data starts here, runs to the bottom of the page" and
+    swept the whole paragraph into a six-column table with it.
+    """
+    content = b"""
+50 700 100 0.8 re f
+170 700 100 0.8 re f
+290 700 100 0.8 re f
+BT /F1 10 Tf 60 685 Td (Some short metadata phrase here) Tj ET
+50 600 100 0.8 re f
+170 600 100 0.8 re f
+290 600 100 0.8 re f
+BT /F1 11 Tf 50 580 Td (This ordinary paragraph must survive completely intact and unscrambled.) Tj ET
+"""
+    _write_minimal_pdf(path, content)
+
+
+def _make_bounded_small_table_then_prose_pdf(path: Path) -> None:
+    """
+    The exact shape of the real corruption on document 0001's very next
+    page: THREE qualifying rules, not two. The first pair (a 30-point gap)
+    is a genuine header/data boundary; the third rule, another 30 points
+    further down, closes the table. Before data_bottom existed,
+    _find_table_region only ever looked at the first two rules and swept
+    everything after the second one -- including the paragraph after the
+    third rule -- into the table.
+    """
+    content = b"""
+50 700 100 0.8 re f
+170 700 100 0.8 re f
+290 700 100 0.8 re f
+BT /F1 10 Tf 60 685 Td (Header label) Tj 120 0 Td (Header value) Tj ET
+50 670 100 0.8 re f
+170 670 100 0.8 re f
+290 670 100 0.8 re f
+BT /F1 10 Tf 60 655 Td (Row one label) Tj 120 0 Td (Row one value) Tj ET
+50 640 100 0.8 re f
+170 640 100 0.8 re f
+290 640 100 0.8 re f
+BT /F1 11 Tf 50 615 Td (This second ordinary paragraph must also survive completely intact.) Tj ET
+"""
+    _write_minimal_pdf(path, content)
+
+
 _TMPDIR = Path(tempfile.mkdtemp(prefix="isa-test-tables-"))
 
 
@@ -273,6 +346,52 @@ def test_an_ordinary_single_column_page_is_unaffected():
         assert pdf_extract._find_table_region(page) is None
         text = pdf_extract.extract_page_text(page)
     assert "Just an ordinary paragraph of text." in text
+
+
+def test_two_bands_bracketing_a_whole_small_table_are_not_read_as_a_header():
+    """
+    The real, active-corruption bug: document 0001's cover-page metadata
+    block (session number, agenda item, date, title) was ALSO bracketed by
+    two qualifying segmented rules, 144 points apart -- not a header row
+    above unbounded data, but a small table's own opening and closing rule.
+    Treating the second rule as "data starts here, runs to the bottom of the
+    page" swept an entire ordinary paragraph into six columns and mangled it
+    into one unreadable row. This fixture reproduces the same shape (a
+    100-point gap) at a fraction of the scale.
+    """
+    pdf_path = _TMPDIR / "meta_block.pdf"
+    _make_bracketed_metadata_block_pdf(pdf_path)
+    with pdfplumber.open(str(pdf_path)) as pdf:
+        page = pdf.pages[0]
+        assert pdf_extract._find_table_region(page) is None, (
+            "a 100-point gap between two bands must not be read as one header row"
+        )
+        text = pdf_extract.extract_page_text(page)
+
+    assert "This ordinary paragraph must survive completely intact and unscrambled." in text
+    assert "[TABLE DETECTED]" not in text
+
+
+def test_a_third_band_bounds_the_table_instead_of_the_page_bottom():
+    """
+    The same document's very next page: FOUR real bands, not two -- and
+    _find_table_region only ever looked at the first two, sweeping a section
+    heading and two ordinary paragraphs into the table because nothing
+    stopped it before the bottom of the page. A third band, when one exists
+    close enough to plausibly close the table, is now used as that bound.
+    """
+    pdf_path = _TMPDIR / "bounded.pdf"
+    _make_bounded_small_table_then_prose_pdf(pdf_path)
+    with pdfplumber.open(str(pdf_path)) as pdf:
+        page = pdf.pages[0]
+        region = pdf_extract._find_table_region(page)
+        assert region is not None
+        _, data_bottom, _ = region
+        assert data_bottom is not None, "a close third band should have been used to bound the table"
+        text = pdf_extract.extract_page_text(page)
+
+    assert "Row one label | Row one value" in text
+    assert "This second ordinary paragraph must also survive completely intact." in text
 
 
 def test_within_any_bbox_uses_the_objects_centre():
