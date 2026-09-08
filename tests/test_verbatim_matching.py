@@ -59,6 +59,60 @@ def test_a_number_that_is_not_a_page_marker_is_left_alone():
     assert "34" in normalised
 
 
+def _stride_gap_fixture() -> tuple[str, str]:
+    """
+    Reproduce the shape of two real unverified rows from document 0002: a
+    long quote that differs from its source by exactly one character — an
+    embedded PDF font mapping a curly apostrophe to a bare replacement
+    character (U+FFFD) instead of a real quote mark — sitting at an offset
+    that lands almost exactly halfway between two of the coarse sliding
+    window's stride points, rather than lining up with one of them.
+
+    Built programmatically, not typed by hand, so the "almost exactly
+    halfway" offset is exact rather than approximate — confirmed by probing
+    (see the diagnostic script used to find pad=27) that this filler length
+    puts the true alignment 17 characters off a stride point whose spacing
+    is 35, close to the worst case of step // 2.
+    """
+    clean_quote = (
+        "The consultants will carry out a structured programme of survey work across the licence area, "
+        "documenting species distribution, sediment characteristics and water column properties before "
+        "reporting findings to the relevant committee for review and further action by the secretariat."
+    )
+    mangled_index = clean_quote.index("committee")
+    mangled_quote = clean_quote[:mangled_index] + "�" + clean_quote[mangled_index + 1 :]
+
+    base_filler = "Introductory material discussing unrelated background context before the passage begins. "
+    filler_before = (base_filler * 20)[:227]
+    filler_after = " Further unrelated filler text continues afterward." * 6
+
+    source = filler_before + mangled_quote + filler_after
+    return clean_quote, source
+
+
+def test_a_single_mangled_character_far_from_a_stride_point_still_verifies():
+    """
+    The coarse-only sliding window misses this: at the true alignment the
+    quote scores 0.99+, but neither stride point the coarse loop actually
+    checks lands closer than ~17 characters away, which drags the ratio to
+    ~0.94 on both sides — just under threshold. A local refine around
+    whichever coarse offset scored best is what finds the true alignment.
+    """
+    quote, source = _stride_gap_fixture()
+    assert validate.verify_verbatim(quote, source) is True
+
+
+def test_a_long_paraphrase_still_fails_even_with_the_refine_step():
+    """The refine step must not turn into a laxer check on long quotes either — a genuine paraphrase this long still fails."""
+    _, source = _stride_gap_fixture()
+    paraphrase = (
+        "Survey work covering species distribution, sediment properties and water column characteristics "
+        "across the licence area will be carried out by the consultants, who will then report their "
+        "findings so the appropriate committee can review them and the secretariat can act."
+    )
+    assert validate.verify_verbatim(paraphrase, source) is False
+
+
 def main() -> int:
     tests = [v for k, v in sorted(globals().items()) if k.startswith("test_") and callable(v)]
     failures = []

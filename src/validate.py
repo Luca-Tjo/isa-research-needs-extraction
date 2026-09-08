@@ -221,6 +221,23 @@ def verify_verbatim(quote: str, source_text: str, threshold: float = config.VERB
     exact match, a sliding best-match comparison against windows of the source
     the same length as the quote catches a genuine quote that PDF extraction
     mangled slightly, without accepting a paraphrase.
+
+    The coarse pass alone is not enough: two real rows from document 0002
+    were flagged unverified even though each differs from its source by
+    exactly one character — a curly apostrophe some embedded PDF font maps
+    to a bare replacement character (U+FFFD) instead of a real quote mark.
+    That one character sits at the true alignment (0.99+ ratio) but the
+    coarse stride skips straight past it — for a ~500-character quote the
+    stride is ~64 characters, and the true offset landed roughly 30-33
+    characters from either neighbouring stride point the loop actually
+    checks. A ~30-character shift on a several-hundred-character window
+    drags the ratio from 0.99 down to ~0.94, just under threshold, so the
+    genuine near-perfect match was never seen at all. A short local refine
+    around whichever coarse offset scored best — checking every position
+    within one stride of it, not just the stride points — costs at most
+    2*step extra comparisons and catches exactly this: confirmed against
+    both real rows, which the coarse pass alone misses and this refine step
+    recovers.
     """
     quote_norm = _normalise_for_matching(quote)
     source_norm = _normalise_for_matching(source_text)
@@ -235,8 +252,22 @@ def verify_verbatim(quote: str, source_text: str, threshold: float = config.VERB
         return SequenceMatcher(None, quote_norm, source_norm).ratio() >= threshold
 
     best = 0.0
+    best_start = 0
     step = max(1, window // 8)  # coarse stride keeps this cheap on long chunks
     for start in range(0, len(source_norm) - window + 1, step):
+        chunk = source_norm[start : start + window]
+        ratio = SequenceMatcher(None, quote_norm, chunk).ratio()
+        if ratio > best:
+            best, best_start = ratio, start
+        if best >= threshold:
+            return True
+
+    # The true alignment can sit between two stride points the coarse pass
+    # checked — refine around whichever one scored best rather than trusting
+    # the stride grid to have landed on it.
+    lo = max(0, best_start - step)
+    hi = min(len(source_norm) - window, best_start + step)
+    for start in range(lo, hi + 1):
         chunk = source_norm[start : start + window]
         ratio = SequenceMatcher(None, quote_norm, chunk).ratio()
         best = max(best, ratio)
