@@ -140,6 +140,7 @@ PRIORITIES = {
             "Underwater cultural heritage",
             "Public and private partnerships",
             "Enhancing transparency of data and research",
+            "Traditional/Indigenous Knowledge",
         ],
     },
     6: {
@@ -182,6 +183,7 @@ PRIORITIES = {
             "Compliance and monitoring",
             "APEIs effectiveness and management",
             "Environmental thresholds and limits",
+            "Standards and Guidelines",
         ],
     },
 }
@@ -210,7 +212,16 @@ LEGACY_SUBCATEGORY_SYNONYMS = {
 # "APEIs management" were added to Lists!A91 and A92 with the priority 8 defined
 # name extended to $A$92, and "Data standardisation" was not adopted at all.
 # If a label is ever added here again, extend the Lists tab at the same time.
-LABELS_NOT_YET_IN_LISTS: set[str] = set()
+#
+# Two more added 28 September 2026, at Luca's direction: "Traditional/
+# Indigenous Knowledge" (P5) and "Standards and Guidelines" (P8). Flagged
+# here rather than assumed already present in the Lists tab — remove each
+# once its dropdown entry is confirmed added there, the same way the two
+# above were resolved.
+LABELS_NOT_YET_IN_LISTS: set[str] = {
+    "Traditional/Indigenous Knowledge",
+    "Standards and Guidelines",
+}
 
 # --------------------------------------------------------------------------
 # Controlled vocabularies
