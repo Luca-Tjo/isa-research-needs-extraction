@@ -20,6 +20,21 @@ import config
 
 log = logging.getLogger(__name__)
 
+# pdfplumber's own default word-splitting tolerance (x_tolerance=3) missed
+# every inter-word gap in document 0054's body font, which measured a
+# consistent ~2.4pt between real, separate words ("to PPD of deep-sea taxa
+# hinders...") -- verified character-by-character: within-word gaps were
+# ~0, between-word gaps were consistently ~2.4, comfortably inside 1.5 on
+# either side. That gap ran under the default threshold throughout the
+# document, fusing hundreds of word pairs into single unsplittable tokens
+# ("toPPDofdeep-seataxahinders...") wherever it hit -- which is also why
+# verify_verbatim flagged most of that document's real quotes as
+# unverified: a quote correctly spaced could never match a source that
+# had collapsed the words it came from. Confirmed harmless on two
+# known-good documents (0001, 0002): word counts per page barely move
+# (off by at most 1) with this tighter value.
+_WORD_X_TOLERANCE = 1.5
+
 
 @dataclass
 class Page:
@@ -113,57 +128,89 @@ def _cluster_rows(words: list[dict], tolerance: float = 3.0) -> list[list[dict]]
     return rows
 
 
-def _find_column_gap(words: list[dict], page_width: float) -> float | None:
+def _find_column_gap(words: list[dict], page_width: float, margin: float = 4.0, sample_step: float = 2.0) -> float | None:
     """
     Look for a real column gutter, and return its centre x-coordinate, or
     None if the page looks like ordinary single-column text.
 
-    The signal is where lines START, not where words END. A word's right
-    edge (x1) varies constantly with ordinary line length and justification
-    — a long word can end well past a genuine column boundary even on a
-    single-column page, which was the first version of this function's bug:
-    looking for empty space between word SPANS found the gutter blocked by
-    whatever word happened to run closest to it. Where a paragraph's lines
-    actually begin (x0) is far steadier, because a column's left margin does
-    not move. Two columns of body text produce two tight clusters of line
-    starts with real empty space between them; one column produces one.
+    Rewritten after the first version (which picked the single widest gap
+    between where lines START, then required many rows to sit purely on
+    one side of it) proved unable to find a gutter on either of two real
+    documents it was built for, 0019 and 0054 — both flooded pipeline
+    output with sentences fused mid-word ("...which lacks distinctly
+    visible Thedeepseaiscurrentlyb...") because the gutter it needed was
+    never even considered a candidate, or was rejected once found. Two
+    separate, confirmed-against-real-pages reasons:
+
+    1. "Widest gap between line-start x-positions" is not the same
+       question as "where is the empty vertical band". On 0054 page 3, an
+       indentation artifact produced a wider start-to-start gap at x=174
+       than the real gutter's own gap near x=298, so the real gutter was
+       never even the winning candidate.
+
+    2. "Many rows sit purely on one side" assumes a real two-column page's
+       left and right lines rarely share a vertical position. Checked
+       against both documents: the opposite is true for a properly
+       typeset page — matching line heights put a left-column line and a
+       right-column line at *the same* height on nearly every row, so
+       "pure" rows (all-left or all-right) were nearly nonexistent even on
+       pages that are genuinely, confirmably two-column throughout.
+
+    This version instead asks, at each x position across the page's middle
+    half: how many rows have a word covering it? A real gutter is a band
+    where almost none do — tolerant of the odd repeated header/footer row
+    bleeding into that band (0019's running title did, on every page), since
+    it only asks for a low count, not zero. The widest such band is the
+    candidate; a lower-bar confirmation (no more than half the rows
+    straddling its centre — no longer "purely on one side", since that
+    isn't the real two-column signature either) guards against a single
+    centred title or heading looking like a gutter by coincidence. Verified
+    against both real documents (every previously-fused page now renders as
+    clean, ordered left-then-right prose) and against two known-single-
+    column documents from this project's earlier work (0001, 0002: zero
+    pages fire) plus the table pages of 0032 that motivated the original
+    version (already excluded before this ever runs — see extract_page_text).
     """
     if len(words) < 20:
         return None
 
-    lo, hi = page_width * 0.25, page_width * 0.75
-    starts = sorted(w["x0"] for w in words if lo <= w["x0"] <= hi)
-    if len(starts) < 2:
+    rows = _cluster_rows(words)
+    # A row with only a handful of words (a heading, a page number, a
+    # caption) says little about column structure either way — restricting
+    # to rows with real body-text density is what makes the coverage count
+    # below meaningful.
+    testable = [row for row in rows if len(row) >= 4]
+    if len(testable) < 4:
         return None
 
-    best_gap, best_center = 0.0, None
-    for a, b in zip(starts, starts[1:]):
-        gap = b - a
-        if gap > best_gap:
-            best_gap, best_center = gap, (a + b) / 2
+    lo, hi = page_width * 0.25, page_width * 0.75
+    n = len(testable)
+    low_coverage = max(1, n * 0.1)
 
-    if best_gap < page_width * 0.03 or best_center is None:
-        return None  # no gap wide enough to plausibly be a gutter
+    best_width, best_center = 0.0, None
+    run_start = None
+    x = lo
+    while x <= hi:
+        coverage = sum(1 for row in testable if any(w["x0"] <= x <= w["x1"] for w in row))
+        if coverage <= low_coverage:
+            if run_start is None:
+                run_start = x
+        elif run_start is not None:
+            width = x - run_start
+            if width > best_width:
+                best_width, best_center = width, (run_start + x) / 2
+            run_start = None
+        x += sample_step
+    if run_start is not None and hi - run_start > best_width:
+        best_width, best_center = hi - run_start, (run_start + hi) / 2
 
-    # A wide gap alone is not enough. A single wide or centred line — a
-    # title, a heading — naturally has some words before the midpoint and
-    # some after, which looks like column content unless it is checked
-    # further.
-    #
-    # The check that matters is not whether any one row straddles the gap —
-    # on a real two-column page most rows do NOT: a left-column line and a
-    # right-column line only coincidentally share a row's vertical position.
-    # The true signature is that MANY rows sit entirely on one side, and
-    # MANY OTHER rows sit entirely on the other — two parallel, independent
-    # blocks of text. A title page never produces this: its lines are
-    # single, page-wide rows, so classifying each row as purely-left,
-    # purely-right or straddling leaves almost nothing in the "purely one
-    # side" buckets.
-    rows = _cluster_rows(words)
-    pure_left = sum(1 for row in rows if all(w["x1"] <= best_center for w in row))
-    pure_right = sum(1 for row in rows if all(w["x0"] >= best_center for w in row))
+    if best_center is None or best_width < page_width * 0.02:
+        return None  # no band wide enough to plausibly be a gutter
 
-    if pure_left >= 5 and pure_right >= 5 and (pure_left + pure_right) >= len(rows) * 0.4:
+    confirmed = sum(
+        1 for row in testable if not any(w["x0"] < best_center + margin and w["x1"] > best_center - margin for w in row)
+    )
+    if confirmed >= max(4, n * 0.5):
         return best_center
     return None
 
@@ -417,7 +464,7 @@ def _table_from_column_boundaries(
     """
     words = [
         w
-        for w in page.extract_words()
+        for w in page.extract_words(x_tolerance=_WORD_X_TOLERANCE)
         if w["top"] >= data_top and (data_bottom is None or w["top"] < data_bottom)
     ]
     visual_rows: list[list[str]] = []
@@ -457,10 +504,10 @@ def _extract_prose_text(source, page_width: float) -> str:
     The column-aware text extraction, factored out so it can run either on a
     whole page or on a page with its tables filtered out first.
     """
-    words = source.extract_words()
+    words = source.extract_words(x_tolerance=_WORD_X_TOLERANCE)
     gap_center = _find_column_gap(words, page_width)
     if gap_center is None:
-        return source.extract_text() or ""
+        return source.extract_text(x_tolerance=_WORD_X_TOLERANCE) or ""
 
     left_words = [w for w in words if (w["x0"] + w["x1"]) / 2 < gap_center]
     right_words = [w for w in words if (w["x0"] + w["x1"]) / 2 >= gap_center]

@@ -427,6 +427,118 @@ def test_a_degenerate_ruled_box_is_not_mistaken_for_a_table():
 
 
 # --------------------------------------------------------------------------
+# _find_column_gap and the word-splitting tolerance it depends on.
+#
+# Both bugs here were found on the same two real documents (0019 and 0054),
+# reading as fused, word-salad text -- e.g. "...which lacks distinctly
+# visible Thedeepseaiscurrentlyb..." -- with 0054 alone flagging 60 of 60
+# extracted quotes as unverified because of it. Neither is a guess: every
+# coordinate and tolerance value below was measured against those real
+# pages before being written into a fixture. See pdf_extract.py's
+# _find_column_gap and _WORD_X_TOLERANCE for the full account.
+# --------------------------------------------------------------------------
+
+
+def _make_two_column_pdf(path: Path) -> None:
+    """
+    Two parallel columns whose lines sit at the same height on every row --
+    the shape that broke the first version of _find_column_gap. That
+    version required many rows to sit purely on one side of the gutter,
+    which real two-column typesetting never satisfies: matching line
+    heights put a left-column line and a right-column line on the same row
+    almost throughout, exactly as built here.
+    """
+    left_lines = [
+        "The left column reads as one continuous",
+        "block of ordinary paragraph text running",
+        "down this side of the page in full sentences",
+        "describing the same kind of content a real",
+        "two column journal article would carry here",
+        "before the paragraph finally comes to an end",
+    ]
+    right_lines = [
+        "The right column is a completely separate",
+        "block of text describing something else",
+        "entirely so that a reader can tell instantly",
+        "whether the two blocks were kept apart or",
+        "merged together word by word by mistake",
+        "which is exactly the defect this guards against",
+    ]
+    parts = [b"BT /F1 11 Tf\n"]
+    y = 700
+    for l, r in zip(left_lines, right_lines):
+        parts.append(f"1 0 0 1 50 {y} Tm ({l}) Tj\n".encode())
+        parts.append(f"1 0 0 1 330 {y} Tm ({r}) Tj\n".encode())
+        y -= 16
+    parts.append(b"ET")
+    _write_minimal_pdf(path, b"".join(parts))
+
+
+def test_two_aligned_columns_are_read_left_then_right_not_interleaved():
+    pdf_path = _TMPDIR / "twocol.pdf"
+    _make_two_column_pdf(pdf_path)
+
+    with pdfplumber.open(pdf_path) as pdf:
+        page = pdf.pages[0]
+        gap = pdf_extract._find_column_gap(page.extract_words(), page.width)
+        assert gap is not None, "a real, aligned two-column page must not be read as single-column"
+
+        text = pdf_extract.extract_page_text(page)
+        # Every left-column line before every right-column line -- not
+        # word-by-word interleaved, which is what a missed gutter produces.
+        assert text.index("before the paragraph finally comes to an end") < text.index(
+            "The right column is a completely separate"
+        )
+        assert "instantly whether" not in text  # would only appear if rows got fused mid-sentence
+
+
+def test_a_single_centred_heading_is_not_mistaken_for_two_columns():
+    """A page-wide title naturally has words before and after its midpoint -- that alone must not look like a gutter."""
+    content = b"BT /F1 14 Tf 1 0 0 1 150 750 Tm (A Perfectly Ordinary Single Column Document Title Here) Tj ET"
+    pdf_path = _TMPDIR / "heading.pdf"
+    _write_minimal_pdf(pdf_path, content)
+
+    with pdfplumber.open(pdf_path) as pdf:
+        page = pdf.pages[0]
+        gap = pdf_extract._find_column_gap(page.extract_words(), page.width)
+        assert gap is None
+
+
+def _make_narrow_gap_words_pdf(path: Path) -> None:
+    """
+    Two real, separate words placed 2.4pt apart -- the exact gap measured
+    between words in document 0054's body text (e.g. "hinders" and "even"
+    in "...hinders even the most simplistic..."). pdfplumber's default
+    word-splitting tolerance missed every gap this size in that document,
+    fusing hundreds of word pairs into single tokens like
+    "hinderseventhemostsimplistic...".
+    """
+    _write_minimal_pdf(path, b"BT /F1 11 Tf 1 0 0 1 50 700 Tm (hinders) Tj ET")
+    with pdfplumber.open(path) as pdf:
+        x1 = pdf.pages[0].extract_words()[0]["x1"]
+    content = (
+        f"BT /F1 11 Tf 1 0 0 1 50 700 Tm (hinders) Tj 1 0 0 1 {x1 + 2.4} 700 Tm (even) Tj ET"
+    ).encode()
+    _write_minimal_pdf(path, content)
+
+
+def test_a_narrow_real_word_gap_is_not_fused_into_one_token():
+    pdf_path = _TMPDIR / "gapword.pdf"
+    _make_narrow_gap_words_pdf(pdf_path)
+
+    with pdfplumber.open(pdf_path) as pdf:
+        page = pdf.pages[0]
+        # The bug, reproduced: pdfplumber's own default tolerance fuses this
+        # real gap into one word. Documented here so a future pdfplumber
+        # upgrade that changes the default cannot silently invalidate the
+        # premise of the fix below without this failing first.
+        assert page.extract_words()[0]["text"] == "hinderseven"
+
+        text = pdf_extract.extract_page_text(page)
+    assert text == "hinders even"
+
+
+# --------------------------------------------------------------------------
 # The framework and prompt changes from Luca's row-by-row feedback
 # --------------------------------------------------------------------------
 
