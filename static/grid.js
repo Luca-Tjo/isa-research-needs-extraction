@@ -80,11 +80,19 @@ const OTHER_INFO_COLUMNS = [
   { title: "DOC ID", field: "doc_id", width: 100 },
 ];
 
+// Addressing Research Needs shares every other column with Research Needs,
+// but Gap Type (Explicit/Implicit) describes whether the document states a
+// gap outright or only implies one -- a question about the need itself,
+// not about how it's being addressed. Luca: drop that column from this tab.
+const ADDRESSING_COLUMNS = CODED_COLUMNS.filter((c) => c.field !== "gap_type");
+
 let table = null;
 let currentTable = "research_needs";
 
 function columnsForTable(t) {
-  return t === "other_info" ? OTHER_INFO_COLUMNS : CODED_COLUMNS;
+  if (t === "other_info") return OTHER_INFO_COLUMNS;
+  if (t === "addressing_research_needs") return ADDRESSING_COLUMNS;
+  return CODED_COLUMNS;
 }
 
 function escapeHtml(s) {
