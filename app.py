@@ -24,11 +24,49 @@ logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name
 log = logging.getLogger(__name__)
 
 app = Flask(__name__)
-app.config["MAX_CONTENT_LENGTH"] = 100 * 1024 * 1024  # 100 MB — generous for a scanned 300-page PDF
+
+# 100 MB was a guess ("generous for a scanned 300-page PDF") that real
+# documents in the mapping corpus disproved outright: at least 9 exceed it,
+# up to document 0070's 272 MB EIS. 400 MB clears the largest real file
+# (285,640,294 bytes) with real headroom rather than exactly grazing it.
+app.config["MAX_CONTENT_LENGTH"] = 400 * 1024 * 1024
 
 db.init()
 runner.set_handler(pipeline.process_run)
 runner.start()
+
+
+@app.errorhandler(413)
+def _too_large(_exc):
+    """
+    Without this, a request over MAX_CONTENT_LENGTH never reaches api_upload
+    at all — Werkzeug rejects it and renders its own HTML error page. Every
+    other error in this file returns JSON on purpose (see api_upload's own
+    comment on that), but this one path bypassed that because it isn't
+    raised from inside a route; the frontend's fetch(...).then(r => r.json())
+    then tried to parse that HTML page and failed with a confusing
+    "Unexpected token '<'" — the real 413 was never seen. Found from
+    document 0070 (a 272 MB EIS) hitting the old 100 MB cap.
+    """
+    limit_mb = round(app.config["MAX_CONTENT_LENGTH"] / (1024 * 1024))
+    return jsonify({"error": f"That PDF is larger than the {limit_mb} MB limit."}), 413
+
+
+@app.errorhandler(500)
+def _server_error(exc):
+    """
+    Same reasoning as the 413 handler just above: an /api/ route that raises
+    an uncaught exception otherwise falls through to Werkzeug's own HTML
+    error page, and the frontend's r.json() breaks on it exactly the same
+    way — a real server error reported back as "Unexpected token '<'"
+    instead of whatever actually went wrong. Scoped to /api/ only; the two
+    plain HTML pages (index, and Flask's own 404) should still get an HTML
+    error page if they ever hit one.
+    """
+    if request.path.startswith("/api/"):
+        log.exception("Unhandled error on %s", request.path)
+        return jsonify({"error": "Something went wrong handling that request."}), 500
+    raise exc
 
 
 # --------------------------------------------------------------------------
